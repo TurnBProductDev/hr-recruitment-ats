@@ -1002,6 +1002,26 @@ class InterviewerPortalTests(TestCase):
         self.assertEqual(response['Content-Type'], 'application/pdf')
         get.assert_not_called()
 
+    def test_downloaded_cv_is_named_after_the_candidate_with_an_extension(self):
+        """It used to download as "candidate-cv" with no .pdf, which Windows
+        couldn't open (Shenzy / Alan, Adwaith A S, 2026-11-30). Still shown
+        inline, not forced to download."""
+        from django.core.files.base import ContentFile
+        with self._media():
+            self.candidate.resume_url = ''
+            self.candidate.resume_blob_url.save('resume.pdf', ContentFile(b'%PDF-1.4 x'), save=True)
+            self.client.force_login(self.interviewer)
+            response = self.client.get(reverse('candidate_cv', args=[self.candidate.pk]))
+        self.assertEqual(response['Content-Disposition'], 'inline; filename="Rose E G - CV.pdf"')
+        # A streamed Word CV (our own blob, fetched) gets .docx; a name with
+        # characters Windows forbids is cleaned.
+        from candidates.views import _cv_disposition
+        self.candidate.full_name = 'A/B: "C"'
+        docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        self.assertEqual(_cv_disposition(self.candidate, docx), 'inline; filename="A B   C - CV.docx"')
+        self.assertEqual(_cv_disposition(self.candidate, 'text/html; charset=utf-8'),
+                         'inline; filename="A B   C - CV.pdf"')
+
     def test_uploaded_cv_only_is_read_from_storage(self):
         from django.core.files.base import ContentFile
         with self._media():

@@ -16,6 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
+from django.utils.http import content_disposition_header
 from django.views import View
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.csrf import csrf_exempt
@@ -1372,6 +1373,22 @@ class CandidateUpdateView(GroupRequiredMixin, UpdateView):
         return reverse('candidate_timeline', args=[self.object.pk])
 
 
+# Characters Windows won't allow in a file name (plus line breaks).
+_UNSAFE_FILENAME_CHARS = set('/:*?"<>|') | {chr(92), chr(13), chr(10)}
+
+
+def _cv_disposition(candidate, content_type):
+    """Shown inline, but named "<Candidate> - CV.pdf" (or .docx/.doc) so a
+    downloaded copy opens. It used to be just "candidate-cv" with no extension,
+    so Windows couldn't tell it was a PDF - for the interviewer or anyone they
+    shared it with (Shenzy / Alan, Adwaith A S, 2026-11-30)."""
+    ext = mimetypes.guess_extension((content_type or '').split(';')[0].strip()) or '.pdf'
+    if ext in ('.htm', '.html', '.bin', '.txt'):
+        ext = '.pdf'
+    name = ''.join(' ' if ch in _UNSAFE_FILENAME_CHARS else ch for ch in (candidate.full_name or '')).strip() or 'Candidate'
+    return content_disposition_header(as_attachment=False, filename=f'{name} - CV{ext}')
+
+
 def _is_sharepoint(url):
     host = (urlparse(url).hostname or '').lower()
     return host == 'sharepoint.com' or host.endswith('.sharepoint.com')
@@ -1476,7 +1493,7 @@ class CandidateCvView(GroupRequiredMixin, View):
                     raise Http404('Could not load the CV.')
                 content_type = mimetypes.guess_type(local_file.name)[0] or 'application/pdf'
                 response = HttpResponse(body, content_type=content_type)
-                response['Content-Disposition'] = 'inline; filename="candidate-cv"'
+                response['Content-Disposition'] = _cv_disposition(candidate, content_type)
                 return response
             try:
                 upstream = requests.get(target, timeout=(10, 30))
@@ -1485,7 +1502,7 @@ class CandidateCvView(GroupRequiredMixin, View):
                 raise Http404('Could not load the CV.')
             content_type = upstream.headers.get('Content-Type') or 'application/pdf'
             response = HttpResponse(upstream.content, content_type=content_type)
-            response['Content-Disposition'] = 'inline; filename="candidate-cv"'
+            response['Content-Disposition'] = _cv_disposition(candidate, content_type)
             return response
         return redirect(target)
 
