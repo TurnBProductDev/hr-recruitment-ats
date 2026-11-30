@@ -92,9 +92,13 @@ def send_email(*, to_email, subject, body, cc_emails=None, attachments=None):
         # show up, and web addresses into links (a bare URL in HTML is just
         # text - the portal/slot-pick links weren't clickable).
         'body': to_html(body),
+        # Always a list, even empty: the Logic App passes this straight to
+        # Outlook's "Send an email (V2)", which since ~2026-11-20 rejects a
+        # missing/null value with "Attachments must be an array" - every email
+        # without an attachment (rejections, interview results) failed until
+        # this was sent as [].
+        'attachments': list(attachments or []),
     }
-    if attachments:
-        payload['attachments'] = attachments
 
     try:
         response = requests.post(

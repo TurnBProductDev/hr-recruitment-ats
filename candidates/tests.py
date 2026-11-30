@@ -417,6 +417,14 @@ class LogicAppMailTests(TestCase):
                 to_email='rose@example.com', subject='Hello', body='Body.', attachments=attachments)
         self.assertEqual(post.call_args.kwargs['json']['attachments'], attachments)
 
+    def test_no_attachments_sends_an_empty_list(self):
+        """Outlook's connector rejects a missing/null Attachments ("Attachments
+        must be an array") - every rejection/interview-result email failed
+        from 2026-11-20 until this was always sent as a list."""
+        with mock.patch('candidates.logic_app_mail.requests.post', return_value=self._response()) as post:
+            logic_app_mail.send_email(to_email='rose@example.com', subject='Hello', body='Body.')
+        self.assertEqual(post.call_args.kwargs['json']['attachments'], [])
+
     def test_http_error_is_reported(self):
         with mock.patch('candidates.logic_app_mail.requests.post',
                         return_value=self._response(status_code=502, text='Bad gateway')):
