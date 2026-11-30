@@ -71,7 +71,7 @@ variables) - never in git. The full list with comments is in
 | `CV_EXTRACT_API_KEY` | shared with `CV-Automation-Flow-Final`'s `djangoApiKey` parameter - change both together |
 | `AZURE_AD_TENANT_ID`, `AZURE_AD_CLIENT_ID`, `AZURE_AD_CLIENT_SECRET` | the app registration above |
 | `DOCKER_REGISTRY_SERVER_*` | `turnbhrmsacr2` |
-| `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | `turnb-ats.azurewebsites.net` and `ats.turnb.com` |
+| `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | `turnb-ats.azurewebsites.net` and `talentdesk.turnb.com` |
 
 A Logic App's trigger URL comes from Portal → the workflow → its HTTP trigger,
 or `az rest --method post --url "<workflow id>/triggers/<trigger name>/listCallbackUrl?api-version=2019-05-01"`.
@@ -101,13 +101,25 @@ az sql server firewall-rule create -g HRMS -s hr-turnb-sql02 -n "<who-where>" \
 - **Kudu** (`https://turnb-ats.scm.azurewebsites.net`) for `/home/media` files.
 - Logic App runs: Portal → the workflow → **Run history**.
 
-## Custom domain `ats.turnb.com` (not done yet)
+## Custom domain `talentdesk.turnb.com` (live since 2026-11-30)
 
-Free: turnb.com is our domain and App Service issues a managed certificate on B1.
-The app settings and app registration already accept `ats.turnb.com`; what's left
-needs whoever holds the turnb.com **GoDaddy** DNS login:
+Both `https://talentdesk.turnb.com` and `https://turnb-ats.azurewebsites.net`
+serve the same app. Costs nothing: the managed certificate and SNI binding are
+free on B1.
 
-1. Web app → **Custom domains** → Add `ats.turnb.com`; note the verification ID.
-2. In GoDaddy DNS: CNAME `ats` → `turnb-ats.azurewebsites.net`, and TXT `asuid.ats`
-   → the verification ID.
-3. Validate, then add the binding with an **App Service Managed Certificate**.
+| Piece | Value |
+|---|---|
+| DNS (created by IT) | CNAME `talentdesk` → `turnb-ats.azurewebsites.net`; TXT `asuid.talentdesk` → the web app's custom domain verification ID |
+| Certificate | App Service Managed Certificate `talentdesk.turnb.com-turnb-ats`, SNI SSL; Azure renews it automatically |
+| App settings | `DJANGO_ALLOWED_HOSTS` / `DJANGO_CSRF_TRUSTED_ORIGINS` list both hosts |
+| Sign-in | App registration redirect URIs include `https://talentdesk.turnb.com/azure/callback/` (exact, with trailing slash) |
+
+**Redirect from the old address:** app setting `DJANGO_CANONICAL_HOST=talentdesk.turnb.com`
+makes page views (GET/HEAD) on `turnb-ats.azurewebsites.net` redirect (302) to the
+same path on `talentdesk.turnb.com`, so links built into emails use the TurnB
+domain too. `/api/` (the CV Logic App) and form POSTs are not redirected. Blank
+the setting to switch the redirect off.
+
+The managed certificate only renews while the CNAME keeps pointing at
+`turnb-ats.azurewebsites.net`. If the web app is ever renamed or replaced, ask IT
+to update the CNAME and redo the binding.

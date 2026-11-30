@@ -26,6 +26,11 @@ ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").
 # e.g. https://hr-ats.azurewebsites.net
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
+# If set (e.g. talentdesk.turnb.com), page views on any other host are
+# redirected here - see HR_management/middleware.py::CanonicalHostMiddleware.
+# Blank = no redirect.
+CANONICAL_HOST = os.environ.get("DJANGO_CANONICAL_HOST", "").strip()
+
 # Azure App Service terminates TLS at the front end; trust the forwarded proto
 # so Django knows the request is HTTPS (correct redirects, secure cookies).
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -51,6 +56,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'HR_management.middleware.CanonicalHostMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # serves static files in production
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',

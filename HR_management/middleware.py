@@ -1,3 +1,34 @@
+from django.conf import settings
+from django.http import HttpResponseRedirect
+
+
+class CanonicalHostMiddleware:
+    """Send page views on any other host to settings.CANONICAL_HOST.
+
+    Used so people who open the old turnb-ats.azurewebsites.net address land on
+    talentdesk.turnb.com, and links the app builds into emails use the TurnB
+    domain. Off when CANONICAL_HOST is blank (local runs, tests).
+
+    Only GET/HEAD are redirected: redirecting a POST would drop the submitted
+    form. /api/ is never redirected because the CV Logic App POSTs to
+    /api/cv/extract/ on the old host. 302 (not 301) so browsers don't cache it
+    permanently and the redirect can be switched off by blanking the setting.
+    """
+    SKIP_PREFIXES = ('/api/',)
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        canonical = getattr(settings, 'CANONICAL_HOST', '')
+        if (canonical
+                and request.method in ('GET', 'HEAD')
+                and not request.path.startswith(self.SKIP_PREFIXES)
+                and request.get_host().split(':')[0].lower() != canonical.lower()):
+            return HttpResponseRedirect(f'https://{canonical}{request.get_full_path()}')
+        return self.get_response(request)
+
+
 class NoCacheForAuthenticatedMiddleware:
     """Stop the browser caching logged-in / staff pages.
 
