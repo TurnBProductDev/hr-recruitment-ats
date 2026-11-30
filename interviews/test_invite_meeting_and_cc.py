@@ -63,6 +63,11 @@ class HideReapplyKeepsOneTests(_HR):
     def test_an_applicant_whose_other_application_is_elsewhere_still_shows(self):
         old = self._open('Godwin (old)', 'godwin@example.com')
         services.change_status(old, Candidate.Status.REJECTED)
+        # Rejected more than 6 months ago - otherwise the 6-month duplicate
+        # rule (candidates/duplicate_rule.py, run by the page load below)
+        # rightly auto-rejects the new one, and this test only passed when
+        # that rule's 15-second throttle happened to skip it.
+        Candidate.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=200))
         self._open('Godwin (new)', 'godwin@example.com')
         self.assertIn('Godwin (new)', self._names(hide_reapply='1'))
 
