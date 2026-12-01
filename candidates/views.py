@@ -27,8 +27,8 @@ from interviews.models import Interview, InterviewReschedule, InterviewRequest
 from jobs.models import Job
 
 from . import (
-    bulk, cv_extraction, cv_parser, cv_preview, cv_storage, match_scoring, reject_reasons, rejection_emails,
-    screening_questions, scoring, services,
+    bulk, cv_extraction, cv_parser, cv_preview, cv_storage, email_log, match_scoring, reject_reasons,
+    rejection_emails, screening_questions, scoring, services,
 )
 from .forms import (
     BulkUploadForm,
@@ -48,6 +48,7 @@ from .models import (
     CandidateStatusHistory,
     HOLD_STAGES,
     CommunicationLog,
+    EmailLog,
     Note,
     ScoringCriteria,
     hold_label,
@@ -1070,6 +1071,10 @@ class CandidateTimelineView(GroupRequiredMixin, DetailView):
             candidate.interview_requests.filter(status__in=InterviewRequest.OPEN_STATUSES)
             .select_related('interviewer', 'candidate_selected_slot').prefetch_related('slots'))
         ctx['note_form'] = CandidateNoteForm()
+        # "Rejection email: Sent / Not sent / Failed" bar with Send/Resend/Retry,
+        # and a warning for any upcoming interview whose invitation failed.
+        ctx['rejection_email'] = email_log.rejection_state(candidate)
+        ctx['failed_invites'] = email_log.failed_invites(candidate)
 
         # Unified activity feed: every action (status changes, notes, calls,
         # interviews, offers) in one chronological list with remarks.
@@ -1801,6 +1806,8 @@ class CandidateSendRejectionView(GroupRequiredMixin, View):
         if skip_email:
             _settle_round_interview(candidate, STATUS.REJECTED)
             services.change_status(candidate, STATUS.REJECTED, user=request.user, **reject_kwargs)
+            email_log.record(candidate, EmailLog.Kind.REJECTION, EmailLog.Status.SKIPPED,
+                             to_email=candidate.email, user=request.user, performed_by=performed_by)
             if is_ajax:
                 return JsonResponse({'ok': True})
             messages.success(request, f'{candidate.full_name} moved to "Rejected" (no email sent).')
@@ -1818,21 +1825,82 @@ class CandidateSendRejectionView(GroupRequiredMixin, View):
         # the decision itself (not the email) is the part HR can't easily redo.
         _settle_round_interview(candidate, STATUS.REJECTED)
         services.change_status(candidate, STATUS.REJECTED, user=request.user, **reject_kwargs)
+        cc_emails = rejection_emails.default_cc_list()
         try:
             rejection_emails.send_rejection_email(
-                to_email=to_email, cc_emails=rejection_emails.default_cc_list(),
-                subject=subject, body=body)
+                to_email=to_email, cc_emails=cc_emails, subject=subject, body=body)
         except Exception as exc:  # noqa: BLE001 - surfaced to the HR user, not swallowed
             logger.exception('Failed to send rejection email for candidate %s', pk)
+            email_log.record(candidate, EmailLog.Kind.REJECTION, EmailLog.Status.FAILED, to_email=to_email,
+                             cc_emails=cc_emails, error=exc, user=request.user, performed_by=performed_by)
             error = f'{candidate.full_name} moved to "Rejected", but the email could not be sent: {exc}'
             if is_ajax:
                 return JsonResponse({'ok': False, 'error': error}, status=502)
             messages.warning(request, error)
             return redirect(next_url)
 
+        email_log.record(candidate, EmailLog.Kind.REJECTION, EmailLog.Status.SENT, to_email=to_email,
+                         cc_emails=cc_emails, user=request.user, performed_by=performed_by)
         if is_ajax:
             return JsonResponse({'ok': True})
         messages.success(request, f'{candidate.full_name} moved to "Rejected" and notified by email.')
+        return redirect(next_url)
+
+
+class CandidateSendRejectionEmailView(GroupRequiredMixin, View):
+    """Send (or resend / retry) the rejection email to a candidate who is
+    already Rejected at Round 1 / Round 2 / Final Decision - e.g. after
+    "Reject Without Email" by mistake, or a failed send. Only emails: status,
+    reject reason and history are untouched. GET is the same editable draft
+    as the reject popup, with just a Send button."""
+    allowed_groups = (HR_ADMIN, RECRUITER, HIRING_MANAGER)
+
+    def get(self, request, pk):
+        candidate = get_object_or_404(Candidate, pk=pk)
+        if not email_log.rejection_email_applies(candidate):
+            return HttpResponse('<div class="alert alert-warning mb-0">A rejection email only applies to a '
+                                'candidate rejected at Round 1, Round 2 or Final Decision.</div>')
+        state = email_log.rejection_state(candidate)
+        return render(request, 'candidates/_rejection_draft.html', {
+            'candidate': candidate, 'send_only': True, 'state': state,
+            'to_email': candidate.email,
+            'cc_emails': rejection_emails.default_cc_list(),
+            'subject': rejection_emails.default_subject(candidate),
+            'body': rejection_emails.default_body(candidate),
+        })
+
+    def post(self, request, pk):
+        candidate = get_object_or_404(Candidate, pk=pk)
+        next_url = reverse('candidate_timeline', args=[pk])
+        to_email = request.POST.get('to_email', '').strip()
+        subject = request.POST.get('subject', '').strip() or rejection_emails.default_subject(candidate)
+        body = request.POST.get('body', '') or rejection_emails.default_body(candidate)
+        performed_by = _performed_by(request)
+
+        def fail(error, status=400):
+            if _is_ajax(request):
+                return JsonResponse({'ok': False, 'error': error}, status=status)
+            messages.error(request, error)
+            return redirect(next_url)
+
+        if not email_log.rejection_email_applies(candidate):
+            return fail('A rejection email only applies to a candidate rejected at Round 1, Round 2 or '
+                        'Final Decision.')
+        if not to_email:
+            return fail('A recipient email is required.')
+        cc_emails = rejection_emails.default_cc_list()
+        try:
+            rejection_emails.send_rejection_email(to_email=to_email, cc_emails=cc_emails, subject=subject, body=body)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the HR user
+            logger.exception('Failed to send rejection email for candidate %s', pk)
+            email_log.record(candidate, EmailLog.Kind.REJECTION, EmailLog.Status.FAILED, to_email=to_email,
+                             cc_emails=cc_emails, error=exc, user=request.user, performed_by=performed_by)
+            return fail(f'The email could not be sent: {exc}', status=502)
+        email_log.record(candidate, EmailLog.Kind.REJECTION, EmailLog.Status.SENT, to_email=to_email,
+                         cc_emails=cc_emails, user=request.user, performed_by=performed_by)
+        if _is_ajax(request):
+            return JsonResponse({'ok': True})
+        messages.success(request, f'Rejection email sent to {to_email}.')
         return redirect(next_url)
 
 

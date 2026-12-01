@@ -12,8 +12,8 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import CreateView, ListView, UpdateView
 
-from candidates import logic_app_mail, services
-from candidates.models import Candidate, CommunicationLog, Note
+from candidates import email_log, logic_app_mail, services
+from candidates.models import Candidate, CommunicationLog, EmailLog, Note
 from candidates.permissions import (
     ANY_STAFF, HIRING_MANAGER, HR_ADMIN, INTERVIEWER, RECRUITER, GroupRequiredMixin, in_interviewer_portal,
 )
@@ -891,7 +891,11 @@ class InterviewSendInviteView(GroupRequiredMixin, View):
             except Exception as exc:  # noqa: BLE001 - surfaced to the HR user, not swallowed
                 logger.exception('Failed to send interview invite for interview %s', interview.pk)
                 error = f'Could not send the invite: {exc}'
+                email_log.record(candidate, EmailLog.Kind.INVITE, EmailLog.Status.FAILED, interview=interview,
+                                 to_email=to_email, cc_emails=cc_list, error=exc, user=request.user)
             else:
+                email_log.record(candidate, EmailLog.Kind.INVITE, EmailLog.Status.SENT, interview=interview,
+                                 to_email=to_email, cc_emails=cc_list, user=request.user)
                 sent_as = 'sent as a Teams meeting invite' if how == 'meeting' else 'emailed'
                 Note.objects.create(
                     candidate=candidate, author=request.user,

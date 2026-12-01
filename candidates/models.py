@@ -451,6 +451,43 @@ class DuplicateRuleState(models.Model):
         return f"Duplicate rule checked up to candidate {self.last_candidate_id}"
 
 
+class EmailLog(models.Model):
+    """One row per rejection / interview-invite email the app tried to send to
+    a candidate - sent, failed, or deliberately skipped ("Reject Without
+    Email"). Answers "was this candidate emailed?" in-app; before this the
+    only record was the Logic App's own run history in Azure (see
+    candidates/email_log.py)."""
+
+    class Kind(models.TextChoices):
+        REJECTION = 'REJECTION', 'Rejection email'
+        INVITE = 'INVITE', 'Interview invitation'
+
+    class Status(models.TextChoices):
+        SENT = 'SENT', 'Sent'
+        FAILED = 'FAILED', 'Failed'
+        SKIPPED = 'SKIPPED', 'Not sent'
+
+    candidate = models.ForeignKey(Candidate, on_delete=models.CASCADE, related_name='email_logs')
+    interview = models.ForeignKey('interviews.Interview', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='email_logs')
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    to_email = models.CharField(max_length=254, blank=True, default='')
+    cc = models.CharField(max_length=1000, blank=True, default='')
+    error = models.CharField(max_length=500, blank=True, default='')
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    performed_by = models.CharField(max_length=255, blank=True, default='')
+    # Rejections from before tracking began (migration 0030), recorded as sent.
+    is_legacy = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def __str__(self):
+        return f'{self.get_kind_display()} to {self.to_email}: {self.get_status_display()}'
+
+
 class Note(models.Model):
     """Free-text HR notes on a candidate, e.g. "Strong communication,
     salary expectation high"."""

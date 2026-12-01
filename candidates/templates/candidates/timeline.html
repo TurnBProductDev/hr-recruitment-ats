@@ -185,6 +185,53 @@ html { scroll-behavior: smooth; }
   {% endif %}
 </div>
 
+{% comment %}
+  Email status (candidates/email_log.py): whether the rejection email went
+  out, with Send / Resend / Retry; and any upcoming interview whose
+  invitation email failed.
+{% endcomment %}
+{% for fi in failed_invites %}
+<div class="alert alert-danger d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 small" role="alert">
+  <div>
+    <i class="bi bi-envelope-exclamation"></i>
+    <strong>Interview invitation not delivered</strong> -
+    {{ fi.interview.get_round_type_display }} on {{ fi.interview.scheduled_date|date:"d M Y, H:i" }}.
+    Sending to {{ fi.log.to_email|default:"the candidate" }} failed on {{ fi.log.created_at|date:"d M Y, H:i" }}{% if fi.log.error %}: <span class="text-muted">{{ fi.log.error|truncatechars:160 }}</span>{% endif %}
+  </div>
+  {% if is_hr_admin or is_recruiter or is_hiring_manager %}
+  <a class="btn btn-sm btn-outline-danger" href="{% url 'interview_send_invite' fi.interview.pk %}?next={{ request.get_full_path|urlencode }}">
+    <i class="bi bi-send"></i> Send Invite Again
+  </a>
+  {% endif %}
+</div>
+{% endfor %}
+{% if rejection_email %}
+{% with log=rejection_email.log %}
+<div class="alert {% if rejection_email.sent %}alert-light border{% elif log.status == 'FAILED' %}alert-danger{% else %}alert-warning{% endif %} d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 small" role="status">
+  <div>
+    <i class="bi bi-envelope{% if rejection_email.sent %}-check{% else %}-exclamation{% endif %}"></i>
+    <strong>Rejection email:</strong>
+    {% if not log %}Not sent.
+    {% elif log.status == 'SENT' %}
+      {% if log.is_legacy %}Sent <span class="text-muted">(recorded before email tracking began)</span>.
+      {% else %}Sent to {{ log.to_email }} on {{ log.created_at|date:"d M Y, H:i" }}{% if log.performed_by %} by {{ log.performed_by }}{% endif %}.{% endif %}
+    {% elif log.status == 'FAILED' %}
+      Sending failed on {{ log.created_at|date:"d M Y, H:i" }}{% if log.error %}: <span class="text-muted">{{ log.error|truncatechars:160 }}</span>{% endif %}
+    {% else %}
+      Not sent - rejected without email on {{ log.created_at|date:"d M Y, H:i" }}{% if log.performed_by %} by {{ log.performed_by }}{% endif %}.
+    {% endif %}
+  </div>
+  {% if is_hr_admin or is_recruiter or is_hiring_manager %}
+  <button type="button" class="btn btn-sm {% if rejection_email.sent %}btn-outline-app{% else %}btn-fill-app{% endif %}"
+          data-bs-toggle="modal" data-bs-target="#rejectionModal"
+          data-load-url="{% url 'candidate_rejection_email' candidate.pk %}">
+    <i class="bi bi-send"></i> {{ rejection_email.button }}
+  </button>
+  {% endif %}
+</div>
+{% endwith %}
+{% endif %}
+
 <nav class="quick-nav d-flex justify-content-between align-items-center flex-nowrap gap-3">
   <div class="d-flex flex-wrap gap-2">
     <a href="#block-details" class="quick-nav-link" data-block="details"><i class="bi bi-person-vcard"></i> Candidate Details</a>

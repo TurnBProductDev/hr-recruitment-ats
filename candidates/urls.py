@@ -69,6 +69,8 @@ urlpatterns = [
          name='candidate_rejection_draft'),
     path('hr/candidates/<int:pk>/reject/send/', views.CandidateSendRejectionView.as_view(),
          name='candidate_send_rejection'),
+    path('hr/candidates/<int:pk>/rejection-email/', views.CandidateSendRejectionEmailView.as_view(),
+         name='candidate_rejection_email'),
     path('hr/candidates/<int:pk>/blacklist/', views.CandidateStatusActionView.as_view(
         target_status=STATUS.BLACKLISTED), name='candidate_blacklist'),
     path('hr/candidates/<int:pk>/screening-hold/', views.CandidateStatusActionView.as_view(
