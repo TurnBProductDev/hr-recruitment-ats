@@ -120,14 +120,14 @@ def _clean_co_interviewer(cleaned):
         raise forms.ValidationError({'co_interviewer': 'Interviewer 2 must be a different person.'})
 
 
-def availability_error(person, when, *, exclude_pk=None, you=False):
+def availability_error(person, when, *, exclude_pk=None, you=False, mode=None):
     """Why `person` can't take an interview at `when`, or None: another open
     interview (as interviewer or Interviewer 2), a slot held by a pending
     candidate pick, or - when Graph is configured - their Outlook calendar."""
-    clash = Interview.conflicts_for(person, when, exclude_pk=exclude_pk).first()
+    clash = Interview.conflicts_for(person, when, exclude_pk=exclude_pk, mode=mode).first()
     if clash:
         return interviewer_conflict_message(clash, person)
-    held = InterviewSlot.held_conflicts_for(person, when).first()
+    held = InterviewSlot.held_conflicts_for(person, when, mode=mode).first()
     if held:
         return held_slot_conflict_message(held, person)
     # Phase 2: also check the real Outlook calendar. Best-effort - a Graph
@@ -218,7 +218,8 @@ class InterviewForm(BootstrapFormMixin, forms.ModelForm):
         # InterviewSlot.held_conflicts_for), and not busy in Outlook.
         for person in (cleaned.get('interviewer'), cleaned.get('co_interviewer')):
             if person and scheduled_date:
-                error = availability_error(person, scheduled_date, exclude_pk=self.instance.pk)
+                error = availability_error(person, scheduled_date, exclude_pk=self.instance.pk,
+                                           mode=cleaned.get('mode'))
                 if error:
                     raise forms.ValidationError(error)
         return cleaned
@@ -330,9 +331,10 @@ class InterviewSlotProposalForm(BootstrapFormMixin, forms.Form):
         date_attrs={'type': 'text', 'class': 'form-control flatpickr-date'},
         time_attrs={'type': 'text', 'class': 'form-control flatpickr-time'}))
 
-    def __init__(self, *args, interviewer=None, co_interviewer=None, **kwargs):
+    def __init__(self, *args, interviewer=None, co_interviewer=None, mode=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.interviewer = interviewer
+        self.mode = mode  # the allocation's mode - onsite slots may overlap other onsite ones
         # Interviewer 2 isn't proposing, but every slot must suit them too.
         self.co_interviewer = co_interviewer
         self._add_bootstrap_classes()
@@ -353,11 +355,11 @@ class InterviewSlotProposalForm(BootstrapFormMixin, forms.Form):
                     raise forms.ValidationError('Proposed slots must not overlap each other.')
         for slot in slots:
             if self.interviewer:
-                error = availability_error(self.interviewer, slot, you=True)
+                error = availability_error(self.interviewer, slot, you=True, mode=self.mode)
                 if error:
                     raise forms.ValidationError(error)
             if self.co_interviewer:
-                error = availability_error(self.co_interviewer, slot)
+                error = availability_error(self.co_interviewer, slot, mode=self.mode)
                 if error:
                     raise forms.ValidationError(
                         f'Interviewer 2 isn\'t free at {timezone.localtime(slot):%d %b %Y %H:%M}: {error}')

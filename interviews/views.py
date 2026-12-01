@@ -354,7 +354,7 @@ class InterviewRequestApproveView(GroupRequiredMixin, View):
             return redirect('candidate_timeline', pk=request_obj.candidate_id)
 
         for person in (request_obj.interviewer, request_obj.co_interviewer):
-            clash = Interview.conflicts_for(person, slot.start_datetime).first()
+            clash = Interview.conflicts_for(person, slot.start_datetime, mode=request_obj.mode).first()
             if clash:
                 error = interviewer_conflict_message(clash, person)
                 if _is_ajax(request):

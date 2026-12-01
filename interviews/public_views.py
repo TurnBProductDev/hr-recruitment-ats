@@ -67,7 +67,7 @@ class CandidateSlotPickView(View):
         # elsewhere (a direct/manual schedule) since these slots were
         # proposed - if so, ask the candidate to pick a different one rather
         # than silently double-booking.
-        if Interview.conflicts_for(request_obj.interviewer, slot.start_datetime).exists():
+        if Interview.conflicts_for(request_obj.interviewer, slot.start_datetime, mode=request_obj.mode).exists():
             form.add_error(None, 'That time is no longer available - please pick a different one.')
             return self._render(request, request_obj, form=form, state=state)
 

@@ -399,6 +399,45 @@ class InterviewerConflictTests(TestCase):
         self._schedule(self.other)
         self.assertEqual(self.other.interviews.count(), 1)
 
+    # --- Onsite interviews may share a time (HR decision 2026-12-01) ---
+
+    def test_two_onsite_interviews_at_the_same_time_are_allowed(self):
+        Interview.objects.filter(pk=self.existing.pk).update(mode=Interview.Mode.ONSITE)
+        self._schedule(self.other, mode=Interview.Mode.ONSITE)
+        self.assertEqual(self.other.interviews.count(), 1)
+
+    def test_onsite_still_clashes_with_a_video_interview(self):
+        """Existing video call, new onsite at the same time - can't do both."""
+        response = self._schedule(self.other, mode=Interview.Mode.ONSITE)
+        self.assertContains(response, 'already interviewing')
+        self.assertEqual(self.other.interviews.count(), 0)
+
+    def test_video_still_clashes_with_an_onsite_interview(self):
+        Interview.objects.filter(pk=self.existing.pk).update(mode=Interview.Mode.ONSITE)
+        response = self._schedule(self.other, mode=Interview.Mode.VIDEO)
+        self.assertContains(response, 'already interviewing')
+        self.assertEqual(self.other.interviews.count(), 0)
+
+    def test_onsite_rule_in_the_model_check_used_by_slot_picks_and_approvals(self):
+        Interview.objects.filter(pk=self.existing.pk).update(mode=Interview.Mode.ONSITE)
+        when = self.existing.scheduled_date
+        self.assertFalse(Interview.conflicts_for(self.interviewer, when, mode=Interview.Mode.ONSITE).exists())
+        self.assertTrue(Interview.conflicts_for(self.interviewer, when, mode=Interview.Mode.VIDEO).exists())
+        self.assertTrue(Interview.conflicts_for(self.interviewer, when).exists())
+
+    def test_onsite_slot_proposals_may_overlap_another_onsite_interview(self):
+        from .forms import InterviewSlotProposalForm
+        Interview.objects.filter(pk=self.existing.pk).update(mode=Interview.Mode.ONSITE)
+        future = timezone.localtime(timezone.now() + timezone.timedelta(days=3)).replace(
+            hour=10, minute=0, second=0, microsecond=0)
+        Interview.objects.filter(pk=self.existing.pk).update(scheduled_date=future)
+        data = {'slot_1_0': future.strftime('%Y-%m-%d'), 'slot_1_1': '10:00',
+                'slot_2_0': future.strftime('%Y-%m-%d'), 'slot_2_1': '12:00'}
+        onsite = InterviewSlotProposalForm(data, interviewer=self.interviewer, mode=Interview.Mode.ONSITE)
+        self.assertTrue(onsite.is_valid(), onsite.errors)
+        video = InterviewSlotProposalForm(data, interviewer=self.interviewer, mode=Interview.Mode.VIDEO)
+        self.assertFalse(video.is_valid())
+
     def test_rescheduling_the_same_interview_does_not_conflict_with_itself(self):
         response = self.client.post(
             reverse('interview_reschedule', args=[self.existing.pk]),

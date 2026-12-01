@@ -124,13 +124,17 @@ class Interview(models.Model):
                                   result=cls.Result.PENDING)
 
     @classmethod
-    def conflicts_for(cls, interviewer, scheduled_date, exclude_pk=None):
+    def conflicts_for(cls, interviewer, scheduled_date, exclude_pk=None, mode=None):
         """Other open interviews for this interviewer whose slot (see
         INTERVIEW_DURATION) overlaps scheduled_date - stops HR from double-
         booking the same interviewer within this app. This can't see anything
         on the interviewer's actual Outlook calendar (that needs the Graph API
         integration); it only catches clashes between interviews scheduled
         through the ATS itself.
+
+        `mode` is the new interview's mode: two ONSITE interviews at the same
+        time don't clash (one interviewer can meet several candidates on site
+        together - HR decision 2026-12-01); onsite vs video/phone still does.
         """
         if interviewer is None:
             return cls.objects.none()
@@ -142,6 +146,8 @@ class Interview(models.Model):
         )
         if exclude_pk:
             qs = qs.exclude(pk=exclude_pk)
+        if mode == cls.Mode.ONSITE:
+            qs = qs.exclude(mode=cls.Mode.ONSITE)
         return qs
 
 
@@ -289,7 +295,7 @@ class InterviewSlot(models.Model):
         return f"{self.request_id}: {self.start_datetime:%Y-%m-%d %H:%M}"
 
     @classmethod
-    def held_conflicts_for(cls, interviewer, scheduled_date, exclude_request_pk=None):
+    def held_conflicts_for(cls, interviewer, scheduled_date, exclude_request_pk=None, mode=None):
         """Slots currently "holding" this interviewer's time against a
         pending candidate-selection flow, overlapping scheduled_date - every
         still-unpicked proposed slot while its link is still valid, plus
@@ -315,6 +321,8 @@ class InterviewSlot(models.Model):
         )
         if exclude_request_pk:
             qs = qs.exclude(request_id=exclude_request_pk)
+        if mode == Interview.Mode.ONSITE:  # onsite vs onsite never clashes - see Interview.conflicts_for
+            qs = qs.exclude(request__mode=Interview.Mode.ONSITE)
         return qs
 
 

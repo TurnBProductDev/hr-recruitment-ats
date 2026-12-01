@@ -185,13 +185,13 @@ class InterviewProposeSlotsView(GroupRequiredMixin, View):
     def get(self, request, pk):
         request_obj = self._request_or_404(pk, request.user)
         form = InterviewSlotProposalForm(interviewer=request_obj.interviewer,
-                                         co_interviewer=request_obj.co_interviewer)
+                                         co_interviewer=request_obj.co_interviewer, mode=request_obj.mode)
         return self._render(request, request_obj, form)
 
     def post(self, request, pk):
         request_obj = self._request_or_404(pk, request.user)
         form = InterviewSlotProposalForm(request.POST, interviewer=request_obj.interviewer,
-                                         co_interviewer=request_obj.co_interviewer)
+                                         co_interviewer=request_obj.co_interviewer, mode=request_obj.mode)
         if not form.is_valid():
             return self._render(request, request_obj, form, status=400)
 
