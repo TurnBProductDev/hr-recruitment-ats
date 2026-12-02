@@ -8,6 +8,11 @@
   <strong>{{ ir.candidate_selected_slot.start_datetime|date:"D, d M Y, H:i" }}</strong>
   &middot; {{ ir.interviewer.get_full_name|default:ir.interviewer.username }}{% if ir.co_interviewer %} + {{ ir.co_interviewer.get_full_name|default:ir.co_interviewer.username }}{% endif %} &middot; {{ ir.get_mode_display }}
 </div>
+{% for notice in shared_slot_notices %}
+<div class="alert alert-warning py-2 small mb-3" role="status">
+  <i class="bi bi-people"></i> {{ notice }}
+</div>
+{% endfor %}
 <p class="small text-muted mb-3">Next you'll see the invite email to the candidate - review and edit it before sending.</p>
 <form method="post" action="{% url 'interview_request_approve' ir.pk %}">
   {% csrf_token %}

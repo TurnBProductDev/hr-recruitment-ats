@@ -1747,3 +1747,67 @@ class ManualAllocatePrefillTests(TestCase):
         form = self._form('?interviewer=abc&mode=TELEPORT')
         self.assertIsNone(form['interviewer'].value())
         self.assertEqual(form['mode'].value(), Interview._meta.get_field('mode').default)
+
+
+class SharedOnsiteSlotNoticeTests(TestCase):
+    """Booking an onsite interview into a slot where the interviewer already
+    has another onsite candidate is allowed, with a yellow notice."""
+
+    def setUp(self):
+        hr = get_user_model().objects.create_user('hr', 'hr@example.com', 'pw')
+        hr.groups.add(Group.objects.get_or_create(name=HR_ADMIN)[0])
+        self.client.force_login(hr)
+        group = Group.objects.get_or_create(name=INTERVIEWER)[0]
+        self.ashly = get_user_model().objects.create_user('ashly', 'ashly@example.com', 'pw',
+                                                          first_name='Ashly', last_name='Antony')
+        self.ashly.groups.add(group)
+        job = Job.objects.create(job_code='M1', title='Marketing Associate')
+        nafcy = Candidate.objects.create(status=Candidate.Status.ROUND1, full_name='Nafcy Moosa',
+                                         email='nafcy@example.com', job=job)
+        self.existing = Interview.objects.create(
+            candidate=nafcy, interviewer=self.ashly, round_type=Interview.RoundType.ROUND1,
+            mode=Interview.Mode.ONSITE, scheduled_date=timezone.make_aware(datetime(2026, 12, 7, 10, 30)))
+        self.other = Candidate.objects.create(status=Candidate.Status.ROUND1, full_name='Rose E G',
+                                              email='rose@example.com', job=job)
+
+    def _schedule(self, mode, when='2026-12-07T10:30'):
+        return self.client.post(reverse('interview_schedule', args=[self.other.pk]), {
+            'round_type': Interview.RoundType.ROUND1, 'interviewer': self.ashly.pk,
+            'scheduled_date': when, 'mode': mode, 'meeting_link': '',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+
+    def test_onsite_into_a_shared_onsite_slot_books_with_a_notice(self):
+        response = self._schedule(Interview.Mode.ONSITE)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Ashly Antony already has Nafcy Moosa onsite at 10:30 AM. Booking anyway.')
+        self.assertContains(response, 'alert-warning')
+        self.assertTrue(Interview.objects.filter(candidate=self.other).exists())
+
+    def test_no_notice_when_the_slot_is_free(self):
+        response = self._schedule(Interview.Mode.ONSITE, when='2026-12-07T14:00')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'Booking anyway')
+
+    def test_video_into_an_onsite_slot_is_still_blocked(self):
+        response = self._schedule(Interview.Mode.VIDEO)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Interview.objects.filter(candidate=self.other).exists())
+
+    def test_notice_covers_the_co_interviewer_and_ignores_the_interview_itself(self):
+        when = self.existing.scheduled_date
+        self.assertEqual(Interview.shared_onsite_notices([self.ashly], when, Interview.Mode.ONSITE,
+                                                         exclude_pk=self.existing.pk), [])
+        self.assertEqual(Interview.shared_onsite_notices([self.ashly], when, Interview.Mode.VIDEO), [])
+        Interview.objects.filter(pk=self.existing.pk).update(interviewer=None, co_interviewer=self.ashly)
+        self.assertEqual(len(Interview.shared_onsite_notices([self.ashly], when, Interview.Mode.ONSITE)), 1)
+
+    def test_approve_confirmation_shows_the_notice_before_approving(self):
+        request_obj = InterviewRequest.objects.create(
+            candidate=self.other, round_type=Interview.RoundType.ROUND1, interviewer=self.ashly,
+            mode=Interview.Mode.ONSITE, status=InterviewRequest.Status.AWAITING_HR_APPROVAL)
+        slot = request_obj.slots.create(start_datetime=self.existing.scheduled_date)
+        request_obj.candidate_selected_slot = slot
+        request_obj.save(update_fields=['candidate_selected_slot'])
+        response = self.client.get(reverse('interview_request_approve', args=[request_obj.pk]),
+                                   HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertContains(response, 'Ashly Antony already has Nafcy Moosa onsite at 10:30 AM. Booking anyway.')

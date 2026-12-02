@@ -3,6 +3,11 @@
   Interview {% if interview.status == 'RESCHEDULED' %}rescheduled{% else %}scheduled{% endif %}
   for {{ interview.scheduled_date|date:"d M Y, H:i" }}.
 </div>
+{% for notice in shared_slot_notices %}
+<div class="alert alert-warning py-2 small mb-3" role="status">
+  <i class="bi bi-people"></i> {{ notice }}
+</div>
+{% endfor %}
 <p class="small text-muted mb-2">Review the invite to the candidate below, edit if needed, then send. Nothing is emailed until you press Send Invite.</p>
 {% if draft.as_meeting %}
 <div class="alert alert-info py-2 small mb-3">

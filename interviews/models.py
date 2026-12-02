@@ -150,6 +150,30 @@ class Interview(models.Model):
             qs = qs.exclude(mode=cls.Mode.ONSITE)
         return qs
 
+    @classmethod
+    def shared_onsite_notices(cls, people, scheduled_date, mode, exclude_pk=None):
+        """The onsite interviews these interviewers already have in the same
+        slot - allowed (see conflicts_for), but HR wants to be told, e.g.
+        "Ashly already has Nafcy Moosa onsite at 10:30 AM. Booking anyway."
+        Empty unless the new interview is onsite."""
+        if mode != cls.Mode.ONSITE or scheduled_date is None:
+            return []
+        notices = []
+        for person in people:
+            if person is None:
+                continue
+            start, end = scheduled_date, scheduled_date + INTERVIEW_DURATION
+            others = (cls.objects.filter(
+                models.Q(interviewer=person) | models.Q(co_interviewer=person),
+                status__in=cls.OPEN_STATUSES, mode=cls.Mode.ONSITE,
+                scheduled_date__lt=end, scheduled_date__gt=start - INTERVIEW_DURATION)
+                .exclude(pk=exclude_pk).select_related('candidate').order_by('scheduled_date'))
+            who = person.get_full_name() or person.get_username()
+            for other in others:
+                at = timezone.localtime(other.scheduled_date).strftime('%I:%M %p').lstrip('0')
+                notices.append(f'{who} already has {other.candidate.full_name} onsite at {at}. Booking anyway.')
+        return notices
+
 
 class InterviewReschedule(models.Model):
     """One row per reschedule.

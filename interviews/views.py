@@ -356,8 +356,13 @@ class InterviewRequestApproveView(GroupRequiredMixin, View):
             pk=pk, status=InterviewRequest.Status.AWAITING_HR_APPROVAL)
         if not _is_ajax(request):
             return redirect('candidate_timeline', pk=request_obj.candidate_id)
+        slot = request_obj.candidate_selected_slot
+        notices = Interview.shared_onsite_notices(
+            (request_obj.interviewer, request_obj.co_interviewer),
+            slot.start_datetime if slot else None, request_obj.mode)
         return HttpResponse(render_to_string(
-            'interviews/_approve_confirm.html', {'interview_request': request_obj}, request=request))
+            'interviews/_approve_confirm.html',
+            {'interview_request': request_obj, 'shared_slot_notices': notices}, request=request))
 
     def post(self, request, pk):
         request_obj = get_object_or_404(
@@ -573,6 +578,9 @@ def _invite_draft_response(request, interview, to_email):
     }
     html = render_to_string('interviews/_invite_draft.html', {
         'interview': interview, 'draft': draft,
+        'shared_slot_notices': Interview.shared_onsite_notices(
+            (interview.interviewer, interview.co_interviewer), interview.scheduled_date,
+            interview.mode, exclude_pk=interview.pk),
     }, request=request)
     return HttpResponse(html)
 
