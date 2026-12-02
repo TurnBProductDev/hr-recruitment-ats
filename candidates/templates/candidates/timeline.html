@@ -186,6 +186,26 @@ html { scroll-behavior: smooth; }
 </div>
 
 {% comment %}
+  The same person's other applications (views._other_applications), so the
+  people handling two different roles each know about the other one. Amber
+  while any of them is still in process; grey when all are closed.
+{% endcomment %}
+{% if other_applications %}
+<div class="alert {% if other_applications_active %}alert-warning{% else %}alert-light border{% endif %} py-2 small" role="status">
+  <i class="bi bi-people"></i>
+  <strong>{% if other_applications_active %}Also in process for another role{% else %}Also applied for other roles{% endif %}:</strong>
+  <ul class="mb-0 mt-1 ps-4">
+    {% for o in other_applications %}
+    <li>
+      <a href="{% url 'candidate_timeline' o.candidate.pk %}">{{ o.role }}</a>
+      - <span class="{{ o.candidate.status|badge_class }}">{{ o.status_label }}</span>
+      <span class="text-muted">(applied {{ o.candidate.created_at|date:"d M Y" }})</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% comment %}
   Email status (candidates/email_log.py): whether the rejection email went
   out, with Send / Resend / Retry; and any upcoming interview whose
   invitation email failed.

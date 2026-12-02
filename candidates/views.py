@@ -147,6 +147,28 @@ SLA_ARRIVAL_LABELS = {
 }
 
 
+# Another application that is still being worked on (or ended in a hire), so
+# whoever handles this one should know - see _other_applications.
+CLOSED_APPLICATION_STATUSES = (STATUS.REJECTED, STATUS.BLACKLISTED)
+
+
+def _other_applications(candidate):
+    """The same person's other applications (same email, any role), newest
+    first, for the note at the top of the candidate page - so the people
+    handling two different roles each see that the candidate is also in
+    process for the other one."""
+    if not (candidate.email or '').strip():
+        return []
+    others = (Candidate.objects.filter(email__iexact=candidate.email.strip())
+              .exclude(pk=candidate.pk).select_related('job').order_by('-created_at', '-pk'))
+    return [{
+        'candidate': other,
+        'role': (other.job.title if other.job else '') or other.role_applied or 'General Application',
+        'status_label': other.status_label,
+        'active': other.status not in CLOSED_APPLICATION_STATUSES,
+    } for other in others]
+
+
 def _build_hiring_stages(candidate, history):
     """Render data for the Hiring block's 5 stage cards: which stage is
     active, which are done (with their decision reconstructed from history),
@@ -1152,6 +1174,8 @@ class CandidateTimelineView(GroupRequiredMixin, DetailView):
         other_applications = Candidate.objects.filter(email=candidate.email).exclude(pk=candidate.pk)
         ctx['reapply'] = other_applications.exists()
         ctx['reapply_same_role'] = bool(candidate.job) and other_applications.filter(job=candidate.job).exists()
+        ctx['other_applications'] = _other_applications(candidate)
+        ctx['other_applications_active'] = any(o['active'] for o in ctx['other_applications'])
 
         ctx['is_on_hold'] = candidate.status == STATUS.SCREENING_HOLD
         hiring_stages, active_stage_index = _build_hiring_stages(candidate, ctx['history'])
