@@ -1708,3 +1708,42 @@ class InterviewKpiTests(TestCase):
                          tiles['upcoming'] + tiles['overdue'] + tiles['result_pending'])
         self.assertEqual(len(resp.context['interviews']), 3)
         self.assertNotIn('gone', [i.candidate.full_name for i in resp.context['interviews']])
+
+
+class ManualAllocatePrefillTests(TestCase):
+    """Allocate Interviewer -> Manual Slot Allocate carries the interviewer(s)
+    and mode already picked over to the schedule form (?interviewer=&mode=)."""
+
+    def setUp(self):
+        hr = get_user_model().objects.create_user('hr', 'hr@example.com', 'pw')
+        hr.groups.add(Group.objects.get_or_create(name=HR_ADMIN)[0])
+        self.client.force_login(hr)
+        group = Group.objects.get_or_create(name=INTERVIEWER)[0]
+        self.interviewer = get_user_model().objects.create_user('panel', 'panel@example.com', 'pw', first_name='Ashly')
+        self.interviewer.groups.add(group)
+        self.co = get_user_model().objects.create_user('panel2', 'panel2@example.com', 'pw', first_name='Amrita')
+        self.co.groups.add(group)
+        job = Job.objects.create(job_code='M1', title='Marketing Associate')
+        self.candidate = Candidate.objects.create(status=Candidate.Status.ROUND1, full_name='Nafcy Moosa',
+                                                  email='nafcy@example.com', job=job)
+        self.url = reverse('interview_schedule', args=[self.candidate.pk])
+
+    def _form(self, query=''):
+        response = self.client.get(self.url + query, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        return response.context['form']
+
+    def test_picked_interviewers_and_onsite_mode_are_preselected(self):
+        form = self._form(f'?interviewer={self.interviewer.pk}&co_interviewer={self.co.pk}&mode=ONSITE')
+        self.assertEqual(form['interviewer'].value(), self.interviewer.pk)
+        self.assertEqual(form['co_interviewer'].value(), self.co.pk)
+        self.assertEqual(form['mode'].value(), Interview.Mode.ONSITE)
+
+    def test_without_choices_the_form_keeps_its_defaults(self):
+        form = self._form()
+        self.assertIsNone(form['interviewer'].value())
+        self.assertEqual(form['mode'].value(), Interview._meta.get_field('mode').default)
+
+    def test_junk_values_are_ignored(self):
+        form = self._form('?interviewer=abc&mode=TELEPORT')
+        self.assertIsNone(form['interviewer'].value())
+        self.assertEqual(form['mode'].value(), Interview._meta.get_field('mode').default)

@@ -1425,6 +1425,20 @@ pollCandidateAction("{% url 'candidate_rescore_status' candidate.pk %}");
   body.addEventListener('click', function (event) {
     var manualBtn = event.target.closest('.js-manual-allocate');
     if (!manualBtn) return;
+    // Carry the interviewer(s) and mode already picked in this popup over to
+    // the Manual Slot Allocate form (InterviewScheduleView.get_initial).
+    var form = manualBtn.closest('form');
+    if (form) {
+      var base = manualBtn.dataset.baseUrl || manualBtn.dataset.loadUrl.split('?')[0];
+      manualBtn.dataset.baseUrl = base;
+      var params = new URLSearchParams();
+      ['interviewer', 'co_interviewer', 'mode'].forEach(function (name) {
+        var field = form.elements[name];
+        if (field && field.value) { params.set(name, field.value); }
+      });
+      var query = params.toString();
+      manualBtn.dataset.loadUrl = query ? base + '?' + query : base;
+    }
     pendingManualBtn = manualBtn;
     modal.hide();
   });

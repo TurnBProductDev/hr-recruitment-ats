@@ -215,6 +215,20 @@ class InterviewScheduleView(GroupRequiredMixin, CreateView):
         kwargs['resolving_request'] = self.interview_request
         return kwargs
 
+    def get_initial(self):
+        """Allocate Interviewer's "Manual Slot Allocate" button passes the
+        interviewer(s) and mode HR already picked there (?interviewer=&
+        co_interviewer=&mode=), so they don't have to choose them again.
+        Only pre-fills the form; everything is still validated on save."""
+        initial = super().get_initial()
+        get = self.request.GET
+        for name in ('interviewer', 'co_interviewer'):
+            if get.get(name, '').isdigit():
+                initial[name] = int(get[name])
+        if get.get('mode') in Interview.Mode.values:
+            initial['mode'] = get['mode']
+        return initial
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['candidate'] = self.candidate
