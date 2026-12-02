@@ -26,6 +26,9 @@ class OtherApplicationsNoteTests(TestCase):
         services.record_creation(c)
         return c
 
+    def _link(self, candidate):
+        return 'href="%s"' % reverse('candidate_timeline', args=[candidate.pk])
+
     def _page(self, candidate):
         return self.client.get(reverse('candidate_timeline', args=[candidate.pk]))
 
@@ -47,6 +50,35 @@ class OtherApplicationsNoteTests(TestCase):
         page = self._page(self.marketing_app)
         self.assertContains(page, 'Also in process for another role')
         self.assertContains(page, 'Sales Associate')
+
+    def test_duplicate_copies_rejected_as_duplicate_are_not_listed(self):
+        """Sharon Dany: the older copy was auto-rejected by the Duplicate
+        Check - it must not read as 'rejected before'."""
+        from . import duplicate_rule, reject_reasons
+        other_job_app = self._apply(self.sales, 'nafcy@example.com')
+        services.change_status(self.marketing_app, S.REJECTED, performed_by=duplicate_rule.PERFORMED_BY,
+                               reject_reason=reject_reasons.DUPLICATE)
+        page = self._page(other_job_app)
+        self.assertNotContains(page, 'Also applied for other roles')
+        self.assertNotContains(page, self._link(self.marketing_app))
+
+    def test_blacklist_auto_rejected_copies_are_not_listed(self):
+        from . import reject_reasons
+        other_job_app = self._apply(self.sales, 'nafcy@example.com')
+        services.change_status(self.marketing_app, S.REJECTED,
+                               reject_reason=reject_reasons.BLACKLISTED_EARLIER)
+        page = self._page(other_job_app)
+        self.assertNotContains(page, 'Also applied for other roles')
+        self.assertNotContains(page, self._link(self.marketing_app))
+
+    def test_a_genuine_rejection_is_still_listed(self):
+        from . import reject_reasons
+        other_job_app = self._apply(self.sales, 'nafcy@example.com')
+        services.change_status(self.marketing_app, S.SHORTLISTED)
+        services.change_status(self.marketing_app, S.REJECTED, reject_reason='ROLE_FIT')
+        page = self._page(other_job_app)
+        self.assertContains(page, 'Also applied for other roles')
+        self.assertContains(page, self._link(self.marketing_app))
 
     def test_closed_applications_are_shown_without_the_warning(self):
         sales_app = self._apply(self.sales, 'nafcy@example.com')

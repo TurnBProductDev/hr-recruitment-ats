@@ -150,17 +150,29 @@ SLA_ARRIVAL_LABELS = {
 # Another application that is still being worked on (or ended in a hire), so
 # whoever handles this one should know - see _other_applications.
 CLOSED_APPLICATION_STATUSES = (STATUS.REJECTED, STATUS.BLACKLISTED)
+# Rejections that only mean "this was a repeat copy" (the Duplicate Check /
+# Blacklist Check auto-rejects, or HR picking Duplicate by hand). Listing them
+# would make HR think the person was turned down before, so they're left out.
+COPY_REJECT_REASONS = (reject_reasons.DUPLICATE, reject_reasons.BLACKLISTED_EARLIER)
 
 
 def _other_applications(candidate):
     """The same person's other applications (same email, any role), newest
     first, for the note at the top of the candidate page - so the people
     handling two different roles each see that the candidate is also in
-    process for the other one."""
+    process for the other one. Duplicate copies rejected as such are skipped."""
     if not (candidate.email or '').strip():
         return []
+    latest_reason = (CandidateStatusHistory.objects
+                     .filter(candidate=OuterRef('pk'), is_undone=False)
+                     .order_by('-changed_at', '-pk').values('reject_reason')[:1])
     others = (Candidate.objects.filter(email__iexact=candidate.email.strip())
-              .exclude(pk=candidate.pk).select_related('job').order_by('-created_at', '-pk'))
+              .exclude(pk=candidate.pk)
+              # Coalesce: a rejection with no reason gives NULL, and NULL in
+              # the exclude below would hide the row instead of keeping it.
+              .annotate(latest_reject_reason=Coalesce(Subquery(latest_reason), Value('')))
+              .exclude(status=STATUS.REJECTED, latest_reject_reason__in=COPY_REJECT_REASONS)
+              .select_related('job').order_by('-created_at', '-pk'))
     return [{
         'candidate': other,
         'role': (other.job.title if other.job else '') or other.role_applied or 'General Application',
