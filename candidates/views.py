@@ -28,7 +28,7 @@ from jobs.models import Job
 
 from . import (
     bulk, cv_extraction, cv_parser, cv_preview, cv_storage, email_log, match_scoring, reject_reasons,
-    rejection_emails, screening_questions, scoring, services,
+    rejection_emails, score_cutoff, screening_questions, scoring, services,
 )
 from .forms import (
     BulkUploadForm,
@@ -2197,6 +2197,41 @@ class CandidateBulkStatusActionView(GroupRequiredMixin, View):
         return redirect(next_url or _remembered_list_url(request) or reverse('candidate_repository'))
 
 
+class CandidateBulkReopenRejectedView(GroupRequiredMixin, View):
+    """Rejected tab: move several ticked Rejected candidates back to Open
+    Applications at once, with a required remark (the bulk version of the
+    single Reopen). CandidateBulkStatusActionView skips Rejected on purpose,
+    so this is its own view. Applications locked by a blacklisted email stay
+    Rejected, as with the single Reopen."""
+    allowed_groups = (HR_ADMIN, RECRUITER, HIRING_MANAGER)
+
+    def post(self, request):
+        ids = request.POST.getlist('ids')
+        reason = request.POST.get('reason', '').strip()
+        back = request.POST.get('next') or _remembered_list_url(request) or reverse('candidate_repository')
+        if not reason:
+            messages.error(request, REMARKS_REQUIRED)
+            return redirect(back)
+        performed_by = _performed_by(request)
+        moved = 0
+        for candidate in Candidate.objects.filter(pk__in=ids, status=STATUS.REJECTED):
+            if services.locked_by_blacklist(candidate):
+                continue
+            services.change_status(candidate, STATUS.OPEN, user=request.user,
+                                   remarks=reason, performed_by=performed_by)
+            moved += 1
+        skipped = len(ids) - moved
+        if moved:
+            message = f'{moved} candidate(s) moved to Open Applications.'
+            if skipped:
+                message += f' {skipped} left unchanged (not Rejected, or locked by a blacklisted email).'
+            messages.success(request, message)
+        else:
+            messages.info(request, 'No candidates were moved - only Rejected candidates not locked by a '
+                                   'blacklisted email can be moved to Open Applications.')
+        return redirect(back)
+
+
 class CandidateBulkBlacklistView(GroupRequiredMixin, View):
     """Blacklist several ticked candidates at once - a reason is required,
     same as blacklisting one from their own page."""
@@ -2569,6 +2604,12 @@ class ScoringCriteriaView(GroupRequiredMixin, View):
     def get(self, request):
         job_id = request.GET.get('job') or ''
         job = get_object_or_404(Job, pk=job_id) if job_id else None
+        if job is not None and 'preview' in request.GET:
+            # How many Open candidates a new cut-off would reject - for the
+            # page's confirm before saving.
+            cutoff = _parse_cutoff(request.GET.get('preview'))
+            count = score_cutoff.below_cutoff(job, cutoff).count() if cutoff is not None else 0
+            return JsonResponse({'count': count})
         ctx = {
             'jobs': self._job_list(),
             'selected_job': job_id,
@@ -2579,14 +2620,39 @@ class ScoringCriteriaView(GroupRequiredMixin, View):
 
     def post(self, request):
         job = get_object_or_404(Job, pk=request.POST.get('job'))
+        page = f"{reverse('scoring_criteria')}?job={job.pk}"
         criteria = ScoringCriteria.load_for(job)
+        cutoff = criteria.reject_below
+        if 'reject_below' in request.POST:
+            cutoff = _parse_cutoff(request.POST.get('reject_below'))
+            if cutoff is None:
+                messages.error(request, CUTOFF_INVALID)
+                return redirect(page)
+        cutoff_changed = cutoff != criteria.reject_below
         criteria.extra_instructions = request.POST.get('extra_instructions', '').strip()
+        criteria.reject_below = cutoff
         criteria.updated_by = request.user
-        criteria.save(update_fields=['extra_instructions', 'updated_by', 'updated_at'])
-        messages.success(request, f'Scoring criteria for "{job.title}" saved. New scores for this '
-                                  'role will use it right away - already-scored candidates keep '
-                                  'their old score until re-scored.')
-        return redirect(f"{reverse('scoring_criteria')}?job={job.pk}")
+        criteria.save(update_fields=['extra_instructions', 'reject_below', 'updated_by', 'updated_at'])
+        message = (f'Scoring criteria for "{job.title}" saved. New scores for this role will use it '
+                   'right away - already-scored candidates keep their old score until re-scored.')
+        if cutoff_changed:
+            rejected = score_cutoff.apply_cutoff_for_job(job, cutoff)
+            if rejected:
+                message += f' {rejected} open candidate(s) below {cutoff} were rejected.'
+        messages.success(request, message)
+        return redirect(page)
+
+
+CUTOFF_INVALID = 'Cut-off must be a whole number from 0 to 100.'
+
+
+def _parse_cutoff(value):
+    """A cut-off typed by HR as an int 0-100, or None if it isn't one."""
+    value = (value or '').strip()
+    if not value.isdigit():
+        return None
+    number = int(value)
+    return number if number <= 100 else None
 
 
 class ScoringCriteriaRescoreView(GroupRequiredMixin, View):

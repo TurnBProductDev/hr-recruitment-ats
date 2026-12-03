@@ -22,8 +22,9 @@ NAVIGATION (top bar)
   dashboard's Interview tiles.
 - Actions > Score Candidates: run AI scoring for a vacancy's unscored candidates.
 - Actions > Bulk Upload: upload many CVs at once; the AI reads each CV and creates the candidates.
-- Actions > Scoring Criteria: extra per-role instructions for the AI scorer, plus "Rescore This Role" to
-  re-score everyone in that role after changing them.
+- Actions > Scoring Criteria: extra per-role instructions for the AI scorer, the role's "Auto-reject below CV
+  Score" cut-off (default 40; 0 turns it off), plus "Rescore This Role" to re-score everyone in that role after
+  changing them.
 - Reports: recruitment reports.
 - Bell icon: notifications. Account menu: View Careers Site, Users (manage accounts and roles), Change Password,
   Logout.
@@ -59,6 +60,12 @@ HOW DO I...
   and click Re-score on the CV Score card. Re-score uses the latest scoring rules.
 - Change how a role is scored: Actions > Scoring Criteria (extra instructions per role), or set the vacancy's
   Must-have requirements under Vacancies; then "Rescore This Role".
+- CV score cut-off: an application still in Open Applications whose CV Score is below its role's cut-off
+  (default 40) is rejected automatically, with no email - reject reason "CV Score Below Cut-off", done by
+  "Score Check". It happens when the candidate is scored, and straight away for existing Open candidates when HR
+  saves a new cut-off on Actions > Scoring Criteria. Candidates past Open Applications are never touched. If HR
+  moves such a candidate back to Open, the cut-off won't reject them again. To bring several back at once: Rejected
+  tab, tick them, Move to Open Applications.
 - Move a candidate forward or reject them: open their profile and use the buttons on the current stage card in
   the Hiring section (remarks are required).
 - Get tele-screening questions: on the Tele Screening stage card click Generate/View Questions. The guide has a

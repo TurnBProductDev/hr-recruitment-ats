@@ -257,6 +257,11 @@
       <span><strong id="bulkCount">0</strong> selected</span>
       <div class="bulk-actions">
         <button type="button" class="btn btn-sm btn-outline-secondary" id="bulkClear">Clear</button>
+        {% if tab == 'rejected' %}
+        <button type="button" class="btn btn-sm btn-fill-app bulk-act" id="bulkReopenRejected"
+                data-action="{% url 'candidate_bulk_reopen_rejected' %}" data-title="Move the selected candidates to Open Applications"
+                data-require="1" data-label="Move to Open Applications">Move to Open Applications</button>
+        {% endif %}
         <div class="dropdown d-inline-block">
           <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More</button>
           <ul class="dropdown-menu dropdown-menu-end">

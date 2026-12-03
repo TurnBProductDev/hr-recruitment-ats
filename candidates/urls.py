@@ -31,6 +31,8 @@ urlpatterns = [
         target_status=STATUS.SHORTLISTED), name='candidate_bulk_shortlist'),
     path('hr/candidates/reopen-selected/', views.CandidateBulkStatusActionView.as_view(
         target_status=STATUS.OPEN), name='candidate_bulk_reopen'),
+    path('hr/candidates/reopen-rejected/', views.CandidateBulkReopenRejectedView.as_view(),
+         name='candidate_bulk_reopen_rejected'),
     path('hr/candidates/hold-selected/', views.CandidateBulkStatusActionView.as_view(
         target_status=STATUS.SCREENING_HOLD), name='candidate_bulk_hold'),
     path('hr/candidates/blacklist-selected/', views.CandidateBulkBlacklistView.as_view(),

@@ -16,7 +16,7 @@ from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
 
-from . import match_scoring, profile_extraction
+from . import match_scoring, profile_extraction, score_cutoff
 from .match_scoring import ScoreError
 from .models import Candidate
 
@@ -198,6 +198,13 @@ def score_one(candidate):
         'match_score', 'match_breakdown', 'match_rationale',
         'match_state', 'match_error', 'match_scored_at', 'updated_at',
     ])
+    if candidate.match_state == MS.DONE:
+        # An Open application scored below its role's cut-off is rejected
+        # (candidates/score_cutoff.py). Must never break scoring.
+        try:
+            score_cutoff.apply_cutoff(candidate)
+        except Exception:  # noqa: BLE001
+            logger.exception('Score cut-off failed for candidate %s', candidate.pk)
     return candidate
 
 

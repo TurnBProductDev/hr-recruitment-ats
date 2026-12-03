@@ -4,6 +4,7 @@ import re
 import uuid
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator
 from django.db import models
 from django.urls import reverse
 from django.utils import timezone
@@ -647,6 +648,9 @@ class Offer(models.Model):
         return f"Offer for {self.candidate.full_name} ({self.get_status_display()})"
 
 
+DEFAULT_REJECT_BELOW = 40
+
+
 class ScoringCriteria(models.Model):
     """Free-text criteria HR can layer on top of the base scoring rubric
     (candidates/match_scoring.py's SYSTEM_PROMPT) for one specific role -
@@ -658,6 +662,11 @@ class ScoringCriteria(models.Model):
     docstring for how it's folded into the prompt and the scoring cache key."""
     job = models.OneToOneField(Job, on_delete=models.CASCADE, related_name='scoring_criteria')
     extra_instructions = models.TextField(blank=True, default='')
+    # CV score cut-off: an Open Applications candidate for this role scored
+    # below it is rejected automatically (candidates/score_cutoff.py). 0 = off.
+    reject_below = models.PositiveSmallIntegerField(
+        default=DEFAULT_REJECT_BELOW, validators=[MaxValueValidator(100)],
+        help_text='Open Applications scored below this are auto-rejected. 0 turns it off.')
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)

@@ -4,14 +4,16 @@ Rejected status-history row (CandidateStatusHistory.reject_reason); "Other"
 also needs the typed reason (reject_reason_other). Any extra remarks stay
 in the row's normal `remarks`.
 
-DUPLICATE and BLACKLISTED_EARLIER are system-only: the 6-month same-vacancy
-rule and the blacklist rule (candidates/duplicate_rule.py) use them; they're
-never offered to HR.
+DUPLICATE, BLACKLISTED_EARLIER and SCORE_CUTOFF are system-only: the 6-month
+same-vacancy rule and the blacklist rule (candidates/duplicate_rule.py) and
+the CV score cut-off (candidates/score_cutoff.py) use them; they're never
+offered to HR.
 """
 OTHER = 'OTHER'
 DUPLICATE = 'DUPLICATE'
 BLACKLISTED_EARLIER = 'BLACKLISTED_EARLIER'
 INTERVIEW_PERFORMANCE = 'INTERVIEW_PERFORMANCE'
+SCORE_CUTOFF = 'SCORE_CUTOFF'
 
 # (code, label) in the order HR sees them.
 CHOICES = [
@@ -31,7 +33,8 @@ CHOICES = [
     (OTHER, 'Other'),
 ]
 SYSTEM_CHOICES = [(DUPLICATE, 'Duplicate Application'),
-                  (BLACKLISTED_EARLIER, 'Blacklisted Earlier')]
+                  (BLACKLISTED_EARLIER, 'Blacklisted Earlier'),
+                  (SCORE_CUTOFF, 'CV Score Below Cut-off')]
 ALL_CHOICES = CHOICES + SYSTEM_CHOICES
 LABELS = dict(ALL_CHOICES)
 SELECTABLE = {code for code, _ in CHOICES}
