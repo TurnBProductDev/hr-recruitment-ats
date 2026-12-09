@@ -19,6 +19,8 @@ urlpatterns = [
          name='candidate_general_applications'),
     path('hr/candidates/general-applications/export/', views.GeneralApplicationsExportView.as_view(),
          name='candidate_general_applications_export'),
+    path('hr/candidates/general-applications/bulk-map/', views.CandidateBulkMapView.as_view(),
+         name='candidate_bulk_map'),
     path('hr/candidates/future-prospects/', views.FutureProspectsListView.as_view(),
          name='candidate_future_prospects'),
     path('hr/candidates/future-prospects/export/', views.FutureProspectsExportView.as_view(),

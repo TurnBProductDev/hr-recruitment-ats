@@ -115,6 +115,13 @@ def apply_to(candidate):
             created_at__gte=months_before(candidate.created_at, WINDOW_MONTHS),
             created_at__lte=candidate.created_at,
         ).exclude(pk=candidate.pk).order_by('-created_at'))
+    return _decide(candidate, earlier)
+
+
+def _decide(candidate, earlier):
+    """The decision table above: `candidate` is the new application, `earlier`
+    the other applications from the same email for the same vacancy inside
+    the window, newest first."""
     if not earlier:
         return None
     statuses = {c.status for c in earlier}
@@ -138,6 +145,25 @@ def apply_to(candidate):
         _reject(old, f'Auto-rejected: superseded by a newer application for the same vacancy '
                      f'({candidate.candidate_code}).')
     return 'rejected earlier open application(s), kept new'
+
+
+def apply_on_mapping(candidate):
+    """Bulk Mapping moved `candidate` out of General Application onto a real
+    vacancy: treat that as a fresh application to the vacancy, so the same
+    table applies, with the window counted back from now and every other
+    application from this email for the vacancy compared (whenever it
+    arrived). Returns a short description of what was done, or None."""
+    from django.utils import timezone
+    if candidate.status != STATUS.OPEN or not candidate.job_id or not candidate.email:
+        return None
+    if candidate.email.lower().endswith('@' + PLACEHOLDER_EMAIL_DOMAIN):
+        return None
+    others = list(
+        Candidate.objects.filter(
+            email__iexact=candidate.email, job_id=candidate.job_id,
+            created_at__gte=months_before(timezone.now(), WINDOW_MONTHS),
+        ).exclude(pk=candidate.pk).order_by('-created_at'))
+    return _decide(candidate, others)
 
 
 def run_pending():

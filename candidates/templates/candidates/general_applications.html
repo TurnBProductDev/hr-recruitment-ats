@@ -26,6 +26,9 @@
 .ga-name a { font-weight:600; }
 .ga-meta { font-size:.72rem; color:var(--text-muted); }
 .ga-role-uncaptured { color:var(--text-muted); font-style:italic; }
+.ga-edu { display:inline-block; padding:2px 8px; border-radius:10px; font-size:.75rem; font-weight:600;
+          background:var(--bg-hover); color:var(--text-primary); white-space:nowrap; }
+.ga-edu-muted { color:var(--text-muted); font-weight:400; font-style:italic; background:none; padding-left:0; }
 
 #generalTable_wrapper { display:flex; flex-wrap:wrap; }
 #generalTable_wrapper > table { width:100% !important; order:1; }
@@ -48,7 +51,7 @@
 <div class="ga-head">
   <div>
     <h3 class="ga-title mb-0">General Applications</h3>
-    <div class="ga-subtitle">{{ total }} candidate{{ total|pluralize }} &middot; <em>Applied Position</em> is what they asked for on their CV or application email</div>
+    <div class="ga-subtitle">{{ total }} candidate{{ total|pluralize }} &middot; <em>Applied Position</em> is what they asked for on their CV or application email &middot; <em>Education</em> is read from their CV</div>
   </div>
 </div>
 
@@ -93,8 +96,37 @@
           </div>
         </div>
       </div>
+      <div>
+        <label class="form-label small text-muted mb-0 d-block">Education</label>
+        <div class="dropdown">
+          <button class="form-select form-select-sm text-start" type="button" id="eduFilter"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" style="min-width:180px;">
+            <span id="eduFilterLabel">All education</span>
+          </button>
+          <div class="dropdown-menu p-2" style="min-width: 220px; max-height: 300px; overflow-y: auto;">
+            {% for opt in education_options %}
+              <div class="form-check">
+                <input class="form-check-input edu-option" type="checkbox" name="edu"
+                       value="{{ opt.level }}" id="edu{{ forloop.counter }}"
+                       {% if opt.level in selected_education %}checked{% endif %}>
+                <label class="form-check-label" for="edu{{ forloop.counter }}">
+                  {{ opt.level }} <span class="text-muted">({{ opt.n }})</span>
+                </label>
+              </div>
+            {% empty %}
+              <div class="text-muted small px-1">No candidates yet.</div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
       <button type="submit" class="btn btn-sm btn-outline-app"><i class="bi bi-search"></i> Search</button>
       <a href="{% url 'candidate_general_applications' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
+      {% if is_hr_admin or is_recruiter or is_hiring_manager %}
+      <button type="button" class="btn btn-sm btn-fill-app" id="bulkMapBtn" {% if not filtered_ids %}disabled{% endif %}
+              title="Map the ticked candidates - or, if none are ticked, everyone matching the filters - to an open position">
+        <i class="bi bi-diagram-3"></i> Bulk Mapping
+      </button>
+      {% endif %}
       <a href="{% url 'candidate_general_applications_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app ga-export-slot">
         <i class="bi bi-file-earmark-excel"></i> Export to Excel
       </a>
@@ -124,7 +156,7 @@
             {% if is_hr_admin or is_recruiter or is_hiring_manager %}<th class="no-export" style="width:2rem">
               <input type="checkbox" class="form-check-input" id="selectAll" title="Select all on this page">
             </th>{% endif %}
-            <th>Candidate</th><th>Applied Position</th><th>Source</th><th>Applied</th><th>Status</th><th class="text-end">Actions</th>
+            <th>Candidate</th><th>Applied Position</th><th>Education</th><th>Source</th><th>Applied</th><th class="text-end">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -142,12 +174,18 @@
               {% if c.role_applied %}{{ c.role_applied }}
               {% else %}<span class="ga-role-uncaptured">Not captured</span>{% endif %}
             </td>
+            <td>
+              {% if c.education_level == 'Not captured' or c.education_level == 'Other' %}
+                <span class="ga-edu ga-edu-muted" title="{{ c.qualification|default:'No education found on the CV' }}">{{ c.education_level }}</span>
+              {% else %}
+                <span class="ga-edu" title="{{ c.qualification|default:'' }}">{{ c.education_level }}</span>
+              {% endif %}
+            </td>
             <td>{{ c.source|default:"-" }}</td>
             <td>
               {{ c.created_at|date:"d M Y" }}
               <div class="ga-meta">{{ c.created_at|timesince }} ago</div>
             </td>
-            <td><span class="{{ c.status|badge_class }}">{{ c.status_label }}</span></td>
             <td class="text-nowrap text-end">
               {# Re-assigning the vacancy lives on the candidate's own page, which has the vacancy picker. #}
               <a href="{% url 'candidate_timeline' c.id %}" class="btn btn-sm btn-outline-app">View</a>
@@ -218,6 +256,40 @@
     </form>
   </div>
 </div>
+
+{% if is_hr_admin or is_recruiter or is_hiring_manager %}
+{{ filtered_ids|json_script:"gaFilteredIds" }}
+<div class="modal fade" id="bulkMapModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="post" action="{% url 'candidate_bulk_map' %}" id="bulkMapForm">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <div id="bulkMapIds"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Bulk Mapping</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-3"><strong id="bulkMapCount">0</strong> <span id="bulkMapWho"></span></p>
+          <label class="form-label" for="bulkMapJob">Map to open position</label>
+          <select name="job" id="bulkMapJob" class="form-select" required>
+            <option value="">Choose a position&hellip;</option>
+            {% for j in map_job_options %}<option value="{{ j.id }}">{{ j.title }}</option>{% endfor %}
+          </select>
+          <p class="text-muted small mt-3 mb-0">They move to Open Applications for that position and are scored
+            automatically, as for any new application. The usual rules apply: a repeat application for the same
+            position within 6 months is auto-rejected, and a score below the position's cut-off is auto-rejected.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-app btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-fill-app btn-sm" id="bulkMapSubmit">Map candidates</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
@@ -278,6 +350,24 @@ $(function () {
     });
     $('#bulkDeleteForm').trigger('submit');
   });
+  // --- Bulk Mapping: ticked rows, or everyone matching the filters ---------
+  $('#bulkMapBtn').on('click', function () {
+    var ticked = selectedIds();
+    var ids = ticked.length ? ticked : JSON.parse(document.getElementById('gaFilteredIds').textContent);
+    if (!ids.length) { return; }
+    var holder = $('#bulkMapIds').empty();
+    ids.forEach(function (id) {
+      $('<input>').attr({ type: 'hidden', name: 'ids', value: id }).appendTo(holder);
+    });
+    $('#bulkMapCount').text(ids.length);
+    $('#bulkMapWho').text((ids.length === 1 ? 'candidate ' : 'candidates ') +
+      (ticked.length ? 'ticked.' : 'matching the current filters.'));
+    $('#bulkMapJob').val('');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('bulkMapModal')).show();
+  });
+  $('#bulkMapForm').on('submit', function () {
+    $('#bulkMapSubmit').prop('disabled', true).text('Mapping...');
+  });
   $('.bulk-act').on('click', function () {
     var ids = selectedIds();
     if (!ids.length) { return; }
@@ -304,6 +394,19 @@ $(function () {
   }
   $('.role-option').on('change', refreshRoleLabel);
   refreshRoleLabel();
+
+  function refreshEduLabel() {
+    var checked = $('.edu-option:checked');
+    var text = 'All education';
+    if (checked.length === 1) {
+      text = checked[0].value;
+    } else if (checked.length > 1) {
+      text = checked.length + ' levels selected';
+    }
+    $('#eduFilterLabel').text(text);
+  }
+  $('.edu-option').on('change', refreshEduLabel);
+  refreshEduLabel();
 });
 </script>
 {% include "candidates/_action_modal_rules.html" %}

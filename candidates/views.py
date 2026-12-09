@@ -9,6 +9,7 @@ import requests
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Case, CharField, Count, Exists, F, Max, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, Concat, NullIf, Trim
 from django.http import Http404, HttpResponse, JsonResponse
@@ -27,8 +28,8 @@ from interviews.models import Interview, InterviewReschedule, InterviewRequest
 from jobs.models import Job
 
 from . import (
-    bulk, cv_extraction, cv_parser, cv_preview, cv_storage, email_log, match_scoring, reject_reasons,
-    rejection_emails, score_cutoff, screening_questions, scoring, services,
+    bulk, cv_extraction, cv_parser, cv_preview, cv_storage, duplicate_rule, education_level, email_log,
+    match_scoring, reject_reasons, rejection_emails, score_cutoff, screening_questions, scoring, services,
 )
 from .forms import (
     BulkUploadForm,
@@ -886,7 +887,10 @@ NO_ROLE = '__none__'
 class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, ListView):
     """Everyone filed under the "General Application" vacancy - i.e. the intake
     couldn't match the position they asked for to an open vacancy - shown with the
-    position they actually applied for, and filterable by it."""
+    position they actually applied for and their education level
+    (candidates/education_level.py), filterable by both, and mappable in bulk
+    to an open vacancy (CandidateBulkMapView). No Status column: everyone
+    here is Open."""
     model = Candidate
     template_name = 'candidates/general_applications.html'
     context_object_name = 'candidates'
@@ -898,6 +902,21 @@ class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
 
     def selected_roles(self):
         return [r for r in self.request.GET.getlist('role') if r]
+
+    def selected_education(self):
+        return [e for e in self.request.GET.getlist('edu') if e]
+
+    def education_levels(self):
+        """{candidate pk: education level} for everyone in General Application,
+        worked out once per request."""
+        if not hasattr(self, '_education_levels'):
+            rows = list(Candidate.objects.filter(job__title__iexact=GENERAL_APPLICATION)
+                        .only('id', 'qualification', 'cv_text', 'cv_summary')
+                        .prefetch_related('education'))
+            pairs = [(c, education_level.for_candidate(c)) for c in rows]
+            education_level.read_missing_cv_text(pairs)
+            self._education_levels = {c.pk: level for c, level in pairs}
+        return self._education_levels
 
     def get_queryset(self):
         qs = self.base_queryset()
@@ -913,7 +932,17 @@ class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         if q:
             qs = qs.filter(Q(full_name__icontains=q) | Q(email__icontains=q)
                            | Q(role_applied__icontains=q))
-        return qs.order_by('-created_at')
+
+        # Education is worked out in Python (not stored), so filter here: a
+        # list, which ListView and the Excel export both take as it is.
+        levels = self.education_levels()
+        wanted = set(self.selected_education())
+        rows = []
+        for c in qs.defer('cv_text').order_by('-created_at'):
+            c.education_level = levels.get(c.pk, education_level.NOT_CAPTURED)
+            if not wanted or c.education_level in wanted:
+                rows.append(c)
+        return rows
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -924,9 +953,18 @@ class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         ctx['no_role_count'] = base.filter(Q(role_applied__isnull=True) | Q(role_applied='')).count()
         ctx['no_role_value'] = NO_ROLE
         ctx['selected_roles'] = self.selected_roles()
+        counts = {}
+        for level in self.education_levels().values():
+            counts[level] = counts.get(level, 0) + 1
+        ctx['education_options'] = [{'level': level, 'n': counts[level]}
+                                    for level in education_level.LEVELS if counts.get(level)]
+        ctx['selected_education'] = self.selected_education()
         ctx['q'] = self.request.GET.get('q', '')
         ctx['total'] = base.count()
         ctx['querystring'] = _querystring_without_page(self.request)
+        ctx['filtered_ids'] = [c.pk for c in ctx['candidates']]
+        ctx['map_job_options'] = (Job.objects.filter(status=Job.Status.OPEN)
+                                  .exclude(title__iexact=GENERAL_APPLICATION).order_by('title'))
         u = self.request.user
         ctx['is_hr_admin'] = u.is_superuser or u.groups.filter(name=HR_ADMIN).exists()
         return ctx
@@ -1063,9 +1101,9 @@ class GeneralApplicationsExportView(GroupRequiredMixin, _ExcelExportMixin, View)
     columns = (
         ('Name', 'full_name'), ('Email', 'email'), ('Candidate Code', 'candidate_code'),
         ('Applied Position', lambda c: c.role_applied or 'Not captured'),
+        ('Education', 'education_level'),
         ('Source', lambda c: c.source or ''),
         ('Applied', lambda c: c.created_at.strftime('%Y-%m-%d') if c.created_at else ''),
-        ('Status', 'status_label'),
     )
 
 
@@ -1566,6 +1604,76 @@ class CandidateAttachmentView(GroupRequiredMixin, View):
         raise Http404('No file on this attachment.')
 
 
+def _clear_match_score(candidate):
+    """A score reflects the JD it was matched against - moving vacancies
+    makes it stale, so clear it rather than leave a misleading number, and
+    mark the candidate as waiting to be scored. Returns the changed fields."""
+    candidate.match_score = None
+    candidate.match_breakdown = None
+    candidate.match_rationale = None
+    candidate.match_error = None
+    candidate.match_scored_at = None
+    candidate.match_state = Candidate.MatchState.PENDING
+    return ['match_score', 'match_breakdown', 'match_rationale',
+            'match_error', 'match_scored_at', 'match_state']
+
+
+class CandidateBulkMapView(GroupRequiredMixin, View):
+    """General Applications' Bulk Mapping: move the chosen General
+    Application candidates onto one open vacancy. Treated like a fresh
+    application to that vacancy: the 6-month repeat rule runs
+    (duplicate_rule.apply_on_mapping), then whoever is still Open is scored
+    automatically in the background, and the score cut-off applies as for
+    any new application (scoring.score_one)."""
+    allowed_groups = (HR_ADMIN, RECRUITER, HIRING_MANAGER)
+
+    def post(self, request):
+        back = request.POST.get('next') or reverse('candidate_general_applications')
+        job = Job.objects.filter(pk=request.POST.get('job') or None, status=Job.Status.OPEN).exclude(
+            title__iexact=GENERAL_APPLICATION).first()
+        if job is None:
+            messages.error(request, 'Pick an open position to map the candidates to.')
+            return redirect(back)
+        ids = [i for i in request.POST.getlist('ids') if i.isdigit()]
+        candidates = list(Candidate.objects.select_related('job').filter(
+            pk__in=ids, job__title__iexact=GENERAL_APPLICATION).order_by('pk'))
+        if not candidates:
+            messages.info(request, 'No General Application candidates were selected, so nothing was mapped.')
+            return redirect(back)
+
+        rejected = 0
+        with transaction.atomic():
+            for candidate in candidates:
+                candidate.job = job
+                candidate.save(update_fields=['job', 'updated_at'] + _clear_match_score(candidate))
+                Note.objects.create(candidate=candidate, author=request.user,
+                                    text=f'Vacancy changed: {GENERAL_APPLICATION} -> {job.title} (Bulk Mapping)')
+                try:
+                    with transaction.atomic():
+                        result = duplicate_rule.apply_on_mapping(candidate)
+                except Exception:  # noqa: BLE001 - one bad row must not undo the whole mapping
+                    logger.exception('Duplicate rule failed on mapping candidate %s', candidate.pk)
+                    result = None
+                if result and result.startswith('rejected new'):
+                    rejected += 1
+            pks = [c.pk for c in candidates]
+            eligible = [c.pk for c in Candidate.objects.select_related('job').filter(pk__in=pks)
+                        if scoring.auto_score_eligible(c)]
+            if eligible:
+                transaction.on_commit(lambda: scoring.start_scoring(eligible))
+
+        mapped = len(candidates)
+        message = (f'{mapped} candidate{"s" if mapped != 1 else ""} mapped to "{job.title}" and moved to '
+                   f'Open Applications.')
+        if eligible:
+            message += f' Scoring {len(eligible)} in the background.'
+        if rejected:
+            message += (f' {rejected} auto-rejected as repeat application{"s" if rejected != 1 else ""} '
+                        f'for this position (6-month rule).')
+        messages.success(request, message)
+        return redirect(back)
+
+
 class CandidateChangeJobView(GroupRequiredMixin, View):
     """Manually re-map a candidate to a different vacancy (e.g. move a
     'General Application' to a specific opening)."""
@@ -1579,16 +1687,7 @@ class CandidateChangeJobView(GroupRequiredMixin, View):
         new = candidate.job.title if candidate.job else 'None'
         update_fields = ['job', 'updated_at']
         if old != new:
-            # A score reflects the JD it was matched against - moving vacancies
-            # makes it stale, so clear it rather than leave a misleading number.
-            candidate.match_score = None
-            candidate.match_breakdown = None
-            candidate.match_rationale = None
-            candidate.match_error = None
-            candidate.match_scored_at = None
-            candidate.match_state = Candidate.MatchState.PENDING
-            update_fields += ['match_score', 'match_breakdown', 'match_rationale',
-                              'match_error', 'match_scored_at', 'match_state']
+            update_fields += _clear_match_score(candidate)
         candidate.save(update_fields=update_fields)
         if old != new:
             Note.objects.create(candidate=candidate, author=request.user,
