@@ -1618,6 +1618,35 @@ def _clear_match_score(candidate):
             'match_error', 'match_scored_at', 'match_state']
 
 
+def _after_vacancy_change(candidates):
+    """Treat moving these candidates onto their (new) vacancy like a fresh
+    application to it: the 6-month repeat rule runs
+    (duplicate_rule.apply_on_mapping), then whoever is still Open on a real
+    vacancy is scored automatically in the background once the transaction
+    commits, and the score cut-off applies as for any new application
+    (scoring.score_one). Call inside transaction.atomic(), after the
+    candidates' job is saved. Returns (how many were auto-rejected as repeat
+    applications, pks queued for scoring)."""
+    rejected = 0
+    for candidate in candidates:
+        if not candidate.job_id or (candidate.job.title or '').strip().lower() == GENERAL_APPLICATION.lower():
+            continue
+        try:
+            with transaction.atomic():
+                result = duplicate_rule.apply_on_mapping(candidate)
+        except Exception:  # noqa: BLE001 - one bad row must not undo the whole change
+            logger.exception('Duplicate rule failed on the vacancy change of candidate %s', candidate.pk)
+            result = None
+        if result and result.startswith('rejected new'):
+            rejected += 1
+    pks = [c.pk for c in candidates]
+    eligible = [c.pk for c in Candidate.objects.select_related('job').filter(pk__in=pks)
+                if scoring.auto_score_eligible(c)]
+    if eligible:
+        transaction.on_commit(lambda: scoring.start_scoring(eligible))
+    return rejected, eligible
+
+
 class CandidateBulkMapView(GroupRequiredMixin, View):
     """General Applications' Bulk Mapping: move the chosen General
     Application candidates onto one open vacancy. Treated like a fresh
@@ -1641,26 +1670,13 @@ class CandidateBulkMapView(GroupRequiredMixin, View):
             messages.info(request, 'No General Application candidates were selected, so nothing was mapped.')
             return redirect(back)
 
-        rejected = 0
         with transaction.atomic():
             for candidate in candidates:
                 candidate.job = job
                 candidate.save(update_fields=['job', 'updated_at'] + _clear_match_score(candidate))
                 Note.objects.create(candidate=candidate, author=request.user,
                                     text=f'Vacancy changed: {GENERAL_APPLICATION} -> {job.title} (Bulk Mapping)')
-                try:
-                    with transaction.atomic():
-                        result = duplicate_rule.apply_on_mapping(candidate)
-                except Exception:  # noqa: BLE001 - one bad row must not undo the whole mapping
-                    logger.exception('Duplicate rule failed on mapping candidate %s', candidate.pk)
-                    result = None
-                if result and result.startswith('rejected new'):
-                    rejected += 1
-            pks = [c.pk for c in candidates]
-            eligible = [c.pk for c in Candidate.objects.select_related('job').filter(pk__in=pks)
-                        if scoring.auto_score_eligible(c)]
-            if eligible:
-                transaction.on_commit(lambda: scoring.start_scoring(eligible))
+            rejected, eligible = _after_vacancy_change(candidates)
 
         mapped = len(candidates)
         message = (f'{mapped} candidate{"s" if mapped != 1 else ""} mapped to "{job.title}" and moved to '
@@ -1676,7 +1692,9 @@ class CandidateBulkMapView(GroupRequiredMixin, View):
 
 class CandidateChangeJobView(GroupRequiredMixin, View):
     """Manually re-map a candidate to a different vacancy (e.g. move a
-    'General Application' to a specific opening)."""
+    'General Application' to a specific opening). Same follow-up as Bulk
+    Mapping (_after_vacancy_change): the repeat rule runs and an Open
+    candidate is scored automatically against the new vacancy."""
     allowed_groups = (HR_ADMIN, RECRUITER, HIRING_MANAGER)
 
     def post(self, request, pk):
@@ -1685,14 +1703,20 @@ class CandidateChangeJobView(GroupRequiredMixin, View):
         job_id = request.POST.get('job') or None
         candidate.job = get_object_or_404(Job, pk=job_id) if job_id else None
         new = candidate.job.title if candidate.job else 'None'
-        update_fields = ['job', 'updated_at']
-        if old != new:
-            update_fields += _clear_match_score(candidate)
-        candidate.save(update_fields=update_fields)
-        if old != new:
+        if old == new:
+            return redirect('candidate_timeline', pk=pk)
+        with transaction.atomic():
+            candidate.save(update_fields=['job', 'updated_at'] + _clear_match_score(candidate))
             Note.objects.create(candidate=candidate, author=request.user,
                                 text=f'Vacancy changed: {old} -> {new}')
-            messages.success(request, f'Vacancy updated to "{new}".')
+            rejected, eligible = _after_vacancy_change([candidate])
+        message = f'Vacancy updated to "{new}".'
+        if rejected:
+            message += (' Auto-rejected: a repeat application for this position within 6 months '
+                        '(see the status history).')
+        elif eligible:
+            message += ' Scoring against the new vacancy in the background.'
+        messages.success(request, message)
         return redirect('candidate_timeline', pk=pk)
 
 

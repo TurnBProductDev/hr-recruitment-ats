@@ -164,6 +164,55 @@ class GeneralApplicationsPageTests(TestCase):
         self.assertEqual(self.btech.status, S.OPEN)
 
 
+@mock.patch('candidates.scoring.match_scoring.is_configured', return_value=True)
+@mock.patch('candidates.scoring.start_scoring')
+class SingleVacancyChangeTests(TestCase):
+    def setUp(self):
+        self.general = Job.objects.create(title='General Application', job_code='GENERAL', status=Job.Status.OPEN)
+        self.analyst = Job.objects.create(title='Data Analyst', job_code='DA1', status=Job.Status.OPEN)
+        self.client.force_login(get_user_model().objects.create_superuser('hr', 'hr@example.com', 'pw'))
+        self.cand = Candidate.objects.create(full_name='Asha', email='asha@example.com', job=self.general)
+
+    def _change(self, job):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(reverse('candidate_change_job', args=[self.cand.pk]),
+                                    {'job': job.pk if job else ''})
+
+    def test_open_candidate_is_scored_against_the_new_vacancy(self, start_scoring, _configured):
+        self._change(self.analyst)
+        self.cand.refresh_from_db()
+        self.assertEqual(self.cand.job, self.analyst)
+        self.assertEqual(self.cand.match_state, MS.PENDING)
+        start_scoring.assert_called_once_with([self.cand.pk])
+
+    def test_repeat_application_rule_runs(self, start_scoring, _configured):
+        earlier = Candidate.objects.create(full_name='Asha', email='asha@example.com', job=self.analyst,
+                                           status=S.REJECTED)
+        Candidate.objects.filter(pk=earlier.pk).update(created_at=timezone.now() - timedelta(days=30))
+        self._change(self.analyst)
+        self.cand.refresh_from_db()
+        self.assertEqual(self.cand.status, S.REJECTED)
+        start_scoring.assert_not_called()
+
+    def test_moving_to_general_application_is_not_scored(self, start_scoring, _configured):
+        self.cand.job = self.analyst
+        self.cand.save()
+        self._change(self.general)
+        start_scoring.assert_not_called()
+
+    def test_candidate_in_process_is_not_auto_scored(self, start_scoring, _configured):
+        Candidate.objects.filter(pk=self.cand.pk).update(status=S.ROUND1)
+        self._change(self.analyst)
+        self.cand.refresh_from_db()
+        self.assertEqual(self.cand.status, S.ROUND1)
+        start_scoring.assert_not_called()
+
+    def test_unchanged_vacancy_does_nothing(self, start_scoring, _configured):
+        self._change(self.general)
+        self.assertFalse(Note.objects.filter(candidate=self.cand).exists())
+        start_scoring.assert_not_called()
+
+
 class ReadMissingCvTextTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
