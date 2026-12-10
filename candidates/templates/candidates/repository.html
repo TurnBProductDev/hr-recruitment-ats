@@ -38,6 +38,9 @@
 .repo-export-slot { margin-left:auto; }
 .repo-export-slot .dt-buttons .btn { white-space:nowrap; }
 
+.repo-edu { display:inline-block; padding:2px 8px; border-radius:10px; font-size:.75rem; font-weight:600;
+            background:var(--bg-hover); color:var(--text-primary); white-space:nowrap; }
+.repo-edu-muted { color:var(--text-muted); font-weight:400; font-style:italic; background:none; padding-left:0; }
 .repo-bulkbar { display:none; align-items:center; gap:14px; padding:10px 18px; background:var(--bg-hover); border-bottom:1px solid var(--border-color); flex-wrap:wrap; }
 .repo-bulkbar.show { display:flex; }
 .repo-bulkbar .bulk-actions { display:flex; gap:8px; flex-wrap:wrap; margin-left:auto; }
@@ -170,13 +173,28 @@
         <input type="text" name="q" value="{{ request.GET.q|default:'' }}" class="form-control form-control-sm" placeholder="Name, email or code">
       </div>
       <div>
-        <label class="form-label mb-0 d-block">Source</label>
-        <select name="source" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width:140px;">
-          <option value="">All sources</option>
-          {% for s in sources %}
-          <option value="{{ s }}" {% if request.GET.source == s %}selected{% endif %}>{{ s }}</option>
-          {% endfor %}
-        </select>
+        <label class="form-label mb-0 d-block">Education</label>
+        {# Multi-select checkbox dropdown, same as General Applications; applied with Search. #}
+        <div class="dropdown">
+          <button class="form-select form-select-sm text-start" type="button" id="eduFilter"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" style="min-width:160px;">
+            <span id="eduFilterLabel">All education</span>
+          </button>
+          <div class="dropdown-menu p-2" style="min-width: 220px; max-height: 300px; overflow-y: auto;">
+            {% for opt in education_options %}
+              <div class="form-check">
+                <input class="form-check-input edu-option" type="checkbox" name="edu"
+                       value="{{ opt.level }}" id="edu{{ forloop.counter }}"
+                       {% if opt.level in selected_education %}checked{% endif %}>
+                <label class="form-check-label" for="edu{{ forloop.counter }}">
+                  {{ opt.level }} <span class="text-muted">({{ opt.n }})</span>
+                </label>
+              </div>
+            {% empty %}
+              <div class="text-muted small px-1">No candidates.</div>
+            {% endfor %}
+          </div>
+        </div>
       </div>
       <div>
         <label class="form-label mb-0 d-block">CV Score</label>
@@ -240,6 +258,12 @@
       </div>
       {% endif %}
       <button type="submit" class="btn btn-sm btn-outline-app"><i class="bi bi-search"></i> Search</button>
+      {% if show_bulk_map %}{% if is_hr_admin or is_recruiter or is_hiring_manager %}
+      <button type="button" class="btn btn-sm btn-fill-app" id="bulkMapBtn" {% if not filtered_ids %}disabled{% endif %}
+              title="Map the ticked candidates - or, if none are ticked, everyone in this list - to an open position">
+        <i class="bi bi-diagram-3"></i> Bulk Mapping
+      </button>
+      {% endif %}{% endif %}
       <a href="{% url 'candidate_repository_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app repo-export-slot">
         <i class="bi bi-file-earmark-excel"></i> Export to Excel
       </a>
@@ -283,7 +307,7 @@
             {% if is_hr_admin or is_recruiter or is_hiring_manager %}<th class="no-export" style="width:2rem">
               <input type="checkbox" class="form-check-input" id="selectAll" title="Select all on this page">
             </th>{% endif %}
-            <th>Candidate</th><th>Role</th><th>CV Score</th><th>Exp.</th>{% if show_applied_col %}<th>Applied</th>{% endif %}
+            <th>Candidate</th><th>Role</th><th>CV Score</th><th>Exp.</th><th>Education</th>{% if show_applied_col %}<th>Applied</th>{% endif %}
             {% if tab == 'round1' %}<th>Round 1 Date</th>{% elif tab == 'interview' %}<th>Round 2 Date</th>{% endif %}
             {% if show_interview_cols %}<th>Interviewer</th>{% endif %}
             {% if show_interview_score %}<th>Interview Score <span class="text-muted fw-normal">(/10)</span></th>{% endif %}
@@ -318,6 +342,13 @@
               {% else %}<span class="text-muted small">-</span>{% endif %}
             </td>
             <td data-order="{{ c.total_experience_years|default_if_none:-1 }}">{{ c.total_experience_years|default:"-" }}</td>
+            <td>
+              {% if c.education_level == 'Not captured' or c.education_level == 'Other' %}
+                <span class="repo-edu repo-edu-muted" title="{{ c.qualification|default:'No education found on the CV' }}">{{ c.education_level }}</span>
+              {% else %}
+                <span class="repo-edu" title="{{ c.qualification|default:'' }}">{{ c.education_level }}</span>
+              {% endif %}
+            </td>
             {% if show_applied_col %}
             <td data-order="{{ c.created_at|date:'U' }}">
               {{ c.created_at|date:"d M Y" }}
@@ -432,6 +463,41 @@
     </form>
   </div>
 </div>
+
+{% if show_bulk_map %}{% if is_hr_admin or is_recruiter or is_hiring_manager %}
+{{ filtered_ids|json_script:"repoFilteredIds" }}
+<div class="modal fade" id="bulkMapModal" tabindex="-1">
+  <div class="modal-dialog">
+    <form method="post" action="{% url 'candidate_bulk_map' %}" id="bulkMapForm">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <div id="bulkMapIds"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Bulk Mapping</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-3"><strong id="bulkMapCount">0</strong> <span id="bulkMapWho"></span></p>
+          <label class="form-label" for="bulkMapJob">Map to open position</label>
+          <select name="job" id="bulkMapJob" class="form-select" required>
+            <option value="">Choose a position&hellip;</option>
+            {% for j in map_job_options %}<option value="{{ j.id }}">{{ j.title }}</option>{% endfor %}
+          </select>
+          <p class="text-muted small mt-3 mb-0">They stay in Open Applications, now for the new position, and are
+            scored automatically against it. The usual rules apply: a repeat application for the same position
+            within 6 months is auto-rejected, and a score below the position's cut-off is auto-rejected.
+            Anyone already on the chosen position is skipped.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-app btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-fill-app btn-sm" id="bulkMapSubmit">Map candidates</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}{% endif %}
 {% endblock %}
 
 {% block extra_js %}
@@ -478,6 +544,25 @@ $(function () {
     $('#bulkDeleteForm').trigger('submit');
   });
 
+  // --- Bulk Mapping: ticked rows, or everyone in this list ------------------
+  $('#bulkMapBtn').on('click', function () {
+    var ticked = selectedIds();
+    var ids = ticked.length ? ticked : JSON.parse(document.getElementById('repoFilteredIds').textContent);
+    if (!ids.length) { return; }
+    var holder = $('#bulkMapIds').empty();
+    ids.forEach(function (id) {
+      $('<input>').attr({ type: 'hidden', name: 'ids', value: id }).appendTo(holder);
+    });
+    $('#bulkMapCount').text(ids.length);
+    $('#bulkMapWho').text((ids.length === 1 ? 'candidate ' : 'candidates ') +
+      (ticked.length ? 'ticked.' : 'in this list (current filters).'));
+    $('#bulkMapJob').val('');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('bulkMapModal')).show();
+  });
+  $('#bulkMapForm').on('submit', function () {
+    $('#bulkMapSubmit').prop('disabled', true).text('Mapping...');
+  });
+
   // Shortlist / Hold / Reject / Blacklist selected: reuse the same confirm
   // modal as a single row, just posting to the bulk endpoint with every
   // ticked id attached.
@@ -517,6 +602,17 @@ $(function () {
   $('.act').on('click', function () {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('actionModal')).show(this);
   });
+
+  // Summarise the ticked education levels on the closed dropdown.
+  function refreshEduLabel() {
+    var checked = $('.edu-option:checked');
+    var text = 'All education';
+    if (checked.length === 1) { text = checked[0].value; }
+    else if (checked.length > 1) { text = checked.length + ' levels selected'; }
+    $('#eduFilterLabel').text(text);
+  }
+  $('.edu-option').on('change', refreshEduLabel);
+  refreshEduLabel();
 });
 </script>
 {% include "candidates/_action_modal_rules.html" %}

@@ -7,6 +7,7 @@ from datetime import timedelta
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -64,9 +65,10 @@ class ClassifyTests(SimpleTestCase):
             self.assertIn(level, E.LEVELS)
 
 
-@mock.patch('candidates.education_level.read_missing_cv_text')
+@mock.patch('candidates.education_level.queue_cv_reads')
 class GeneralApplicationsPageTests(TestCase):
     def setUp(self):
+        cache.clear()  # cached education levels must not leak between tests
         self.general = Job.objects.create(title='General Application', job_code='GENERAL', status=Job.Status.OPEN)
         self.analyst = Job.objects.create(title='Data Analyst', job_code='DA1', status=Job.Status.OPEN)
         self.closed = Job.objects.create(title='Old Role', job_code='OLD', status=Job.Status.CLOSED)
@@ -128,11 +130,12 @@ class GeneralApplicationsPageTests(TestCase):
         self.assertEqual(sorted(start_scoring.call_args[0][0]), sorted([self.btech.pk, self.mba.pk]))
 
     @mock.patch('candidates.scoring.start_scoring')
-    def test_bulk_mapping_ignores_candidates_not_in_general_application(self, _start, _read):
-        elsewhere = Candidate.objects.create(full_name='Chitra', email='c@example.com', job=self.closed)
-        self.client.post(reverse('candidate_bulk_map'), {'job': self.analyst.pk, 'ids': [elsewhere.pk]})
-        elsewhere.refresh_from_db()
-        self.assertEqual(elsewhere.job, self.closed)
+    def test_bulk_mapping_skips_candidates_who_are_not_open(self, _start, _read):
+        rejected = Candidate.objects.create(full_name='Chitra', email='c@example.com', job=self.closed,
+                                            status=S.REJECTED)
+        self.client.post(reverse('candidate_bulk_map'), {'job': self.analyst.pk, 'ids': [rejected.pk]})
+        rejected.refresh_from_db()
+        self.assertEqual(rejected.job, self.closed)
 
     @mock.patch('candidates.scoring.start_scoring')
     def test_bulk_mapping_refuses_a_closed_position(self, _start, _read):
@@ -213,17 +216,107 @@ class SingleVacancyChangeTests(TestCase):
         start_scoring.assert_not_called()
 
 
-class ReadMissingCvTextTests(TestCase):
+@mock.patch('candidates.education_level.queue_cv_reads')
+class RepositoryTests(TestCase):
+    """Repository: Education column/filter in place of Source, Bulk Mapping on the Open tab."""
+    def setUp(self):
+        cache.clear()  # cached education levels must not leak between tests
+        self.closed = Job.objects.create(title='Old Analyst', job_code='OA1', status=Job.Status.CLOSED)
+        self.analyst = Job.objects.create(title='Data Analyst', job_code='DA1', status=Job.Status.OPEN)
+        self.client.force_login(get_user_model().objects.create_superuser('hr', 'hr@example.com', 'pw'))
+        self.btech = Candidate.objects.create(full_name='Asha', email='asha@example.com', job=self.closed,
+                                              qualification='B.Tech - VIT', source='Careers')
+        self.mba = Candidate.objects.create(full_name='Binu', email='binu@example.com', job=self.closed,
+                                            qualification='MBA', source='LinkedIn')
+        CandidateEducation.objects.create(candidate=self.mba, qualification='BBA')
+        self.held = Candidate.objects.create(full_name='Chitra', email='chitra@example.com', job=self.closed,
+                                             qualification='B.Tech', status=S.SHORTLISTED)
+        self.url = reverse('candidate_repository')
+        self.all_scopes = {'scoped': '1', 'scope': ''}  # include closed positions
+
+    def test_education_column_and_no_source_filter(self, _read):
+        page = self.client.get(self.url, self.all_scopes)
+        self.assertContains(page, '<th>Education</th>', html=True)
+        self.assertContains(page, 'Degree+MBA')
+        self.assertNotContains(page, 'All sources')
+        self.assertContains(page, 'Bulk Mapping')
+
+    def test_education_filter_applies_to_list_and_tab_counts(self, _read):
+        page = self.client.get(self.url, {**self.all_scopes, 'edu': E.BTECH})
+        self.assertEqual([c.pk for c in page.context['candidates']], [self.btech.pk])
+        self.assertEqual(page.context['tab_counts'], {S.OPEN: 1, S.SHORTLISTED: 1})
+        options = {o['level']: o['n'] for o in page.context['education_options']}
+        self.assertEqual(options, {E.BTECH: 2, E.DEGREE_MBA: 1})
+
+    def test_bulk_mapping_only_offered_on_the_open_tab(self, _read):
+        page = self.client.get(self.url, {**self.all_scopes, 'tab': 'shortlisted'})
+        self.assertNotContains(page, 'id="bulkMapBtn"')
+
+    def test_export_has_education(self, _read):
+        import io
+        import openpyxl
+        response = self.client.get(reverse('candidate_repository_export'), {**self.all_scopes, 'edu': E.DEGREE_MBA})
+        rows = list(openpyxl.load_workbook(io.BytesIO(response.content)).active.values)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][rows[0].index('Education')], E.DEGREE_MBA)
+
+    @mock.patch('candidates.scoring.match_scoring.is_configured', return_value=True)
+    @mock.patch('candidates.scoring.start_scoring')
+    def test_bulk_mapping_from_a_closed_position_maps_only_open_candidates(self, start_scoring, _configured, _read):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse('candidate_bulk_map'), {
+                'job': self.analyst.pk, 'ids': [self.btech.pk, self.mba.pk, self.held.pk], 'next': self.url})
+        for c in (self.btech, self.mba, self.held):
+            c.refresh_from_db()
+        self.assertEqual(self.btech.job, self.analyst)
+        self.assertEqual(self.mba.job, self.analyst)
+        self.assertEqual(self.held.job, self.closed)  # Qualified, not Open: skipped
+        self.assertTrue(Note.objects.filter(candidate=self.btech, text__contains='Old Analyst -> Data Analyst').exists())
+        self.assertEqual(sorted(start_scoring.call_args[0][0]), sorted([self.btech.pk, self.mba.pk]))
+        messages = [str(m) for m in response.wsgi_request._messages]
+        self.assertTrue(any('1 skipped' in m for m in messages))
+
+    @mock.patch('candidates.scoring.start_scoring')
+    def test_candidates_already_on_the_position_are_skipped(self, start_scoring, _read):
+        self.client.post(reverse('candidate_bulk_map'), {'job': self.closed.pk, 'ids': [self.btech.pk]})
+        self.assertFalse(Note.objects.filter(candidate=self.btech).exists())
+
+
+class LevelsForTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
         cache.clear()
 
     @mock.patch('candidates.education_level.threading.Thread')
-    def test_only_unsharpened_levels_without_cv_text_are_read_once(self, thread):
-        mba = Candidate.objects.create(full_name='A', email='a@example.com')
-        btech = Candidate.objects.create(full_name='B', email='b@example.com')
-        has_text = Candidate.objects.create(full_name='C', email='c@example.com', cv_text='MBA, B.Tech')
-        pairs = [(mba, E.MBA), (btech, E.BTECH), (has_text, E.MBA)]
-        self.assertEqual(E.read_missing_cv_text(pairs), [mba.pk])
-        self.assertEqual(E.read_missing_cv_text(pairs), [])  # not retried straight away
+    def test_levels_for_uses_cv_text_only_where_it_helps_and_queues_unread_cvs(self, thread):
+        btech = Candidate.objects.create(full_name='A', email='a@example.com', qualification='B.Tech')
+        mba_read = Candidate.objects.create(full_name='B', email='b@example.com', qualification='MBA',
+                                            cv_text='Education: B.Tech (2019), MBA (2023)')
+        mba_unread = Candidate.objects.create(full_name='C', email='c@example.com', qualification='MBA')
+        levels = E.levels_for(Candidate.objects.all())
+        self.assertEqual(levels, {btech.pk: E.BTECH, mba_read.pk: E.BTECH_MBA, mba_unread.pk: E.MBA})
         thread.assert_called_once()
+        self.assertEqual(thread.call_args.kwargs['args'], ([mba_unread.pk],))
+
+    @mock.patch('candidates.education_level.threading.Thread')
+    def test_each_cv_is_queued_at_most_once_a_day(self, thread):
+        self.assertEqual(E.queue_cv_reads([1, 2]), [1, 2])
+        self.assertEqual(E.queue_cv_reads([1, 2, 3]), [3])
+        self.assertEqual(thread.call_count, 2)
+
+
+class CvLevelCacheTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    @mock.patch('candidates.education_level.threading.Thread')
+    def test_sharpened_level_is_cached_and_cleared_when_the_cv_is_read(self, _thread):
+        c = Candidate.objects.create(full_name='A', email='a@example.com', qualification='MBA',
+                                     cv_summary='MBA graduate.')
+        self.assertEqual(E.levels_for(Candidate.objects.all())[c.pk], E.MBA)
+        Candidate.objects.filter(pk=c.pk).update(cv_text='B.Tech in ECE; MBA')
+        self.assertEqual(E.levels_for(Candidate.objects.all())[c.pk], E.MBA)  # still cached
+
+        with mock.patch('candidates.cv_text.get_cv_text'):
+            E._read_cv_texts([c.pk])  # the background reader clears the cached level
+        self.assertEqual(E.levels_for(Candidate.objects.all())[c.pk], E.BTECH_MBA)

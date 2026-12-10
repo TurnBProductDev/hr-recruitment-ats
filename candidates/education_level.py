@@ -143,11 +143,10 @@ def classify(qualification='', education=(), cv_text=''):
 
 
 def for_candidate(candidate):
-    """Uses the prefetched `education` rows when there are any. The AI CV
-    summary is searched along with the CV text: the CV text is only read
-    from the file when a candidate is scored (candidates/cv_text.py), which
-    General Application candidates never are - see the
-    read_general_cv_text command."""
+    """One candidate, using the prefetched `education` rows when there are
+    any. The AI CV summary is searched along with the CV text: the CV text is
+    only read from the file when a candidate is scored (candidates/cv_text.py)
+    or by queue_cv_reads() below."""
     extra = '\n'.join(t for t in (candidate.cv_text, candidate.cv_summary) if t)
     return classify(candidate.qualification,
                     [e.qualification for e in candidate.education.all()],
@@ -159,24 +158,71 @@ def for_candidate(candidate):
 NEEDS_CV_TEXT = {MBA, PGDM, MTECH, NOT_CAPTURED, OTHER}
 CV_READ_RETRY_SECONDS = 24 * 3600  # an unreadable CV isn't retried on every page load
 CV_READ_BATCH = 30
+CHUNK = 500  # ids per IN (...) - SQL Server allows at most 2100 parameters
+# A level sharpened from the CV text / summary is cached per candidate, so the
+# large text isn't fetched on every page load. Cleared when the CV text is
+# read by _read_cv_texts; otherwise a replaced CV shows within this time.
+CV_LEVEL_CACHE_SECONDS = 6 * 3600
 
 
-def read_missing_cv_text(candidates_with_levels):
-    """Read the CV text, in the background, for candidates whose level could
-    still sharpen and whose CV text was never read - the next page load then
-    shows the sharper level. `candidates_with_levels` is (candidate, level)
-    pairs. Each candidate is tried at most once a day."""
-    pks = []
-    for candidate, level in candidates_with_levels:
-        if level in NEEDS_CV_TEXT and not candidate.cv_text:
-            key = f'edu_cv_read:{candidate.pk}'
-            if cache.add(key, 1, CV_READ_RETRY_SECONDS):
-                pks.append(candidate.pk)
-        if len(pks) >= CV_READ_BATCH:
-            break
-    if pks:
-        threading.Thread(target=_read_cv_texts, args=(pks,), name='edu-cv-text', daemon=True).start()
-    return pks
+def _cv_level_key(pk):
+    return f'edu_cv_level:{pk}'
+
+
+def levels_for(queryset):
+    """{candidate pk: education level} for every candidate in `queryset`, in a
+    few queries whatever its size: the short education fields for everyone,
+    and the (large) CV text / AI summary only for the candidates whose level
+    they could still sharpen. Candidates among those whose CV text was never
+    read get it read in the background (queue_cv_reads)."""
+    from .models import Candidate, CandidateEducation
+    base = queryset.order_by()
+    qualification = dict(base.values_list('id', 'qualification'))
+    education = {}
+    for cid, q in (CandidateEducation.objects.filter(candidate__in=base.values('id'))
+                   .values_list('candidate_id', 'qualification')):
+        education.setdefault(cid, []).append(q)
+    levels = {cid: classify(q, education.get(cid, ())) for cid, q in qualification.items()}
+
+    sharpen = [cid for cid, level in levels.items() if level in NEEDS_CV_TEXT]
+    cached = cache.get_many([_cv_level_key(cid) for cid in sharpen])
+    fetch = []
+    for cid in sharpen:
+        hit = cached.get(_cv_level_key(cid))
+        if hit is None:
+            fetch.append(cid)
+        else:
+            levels[cid] = hit
+    unread, to_cache = [], {}
+    for i in range(0, len(fetch), CHUNK):
+        for cid, text, summary in (Candidate.objects.filter(pk__in=fetch[i:i + CHUNK])
+                                   .values_list('id', 'cv_text', 'cv_summary')):
+            extra = '\n'.join(t for t in (text, summary) if t)
+            if extra:
+                levels[cid] = classify(qualification[cid], education.get(cid, ()), extra)
+            to_cache[_cv_level_key(cid)] = levels[cid]
+            if not text and levels[cid] in NEEDS_CV_TEXT:
+                unread.append(cid)
+    if to_cache:
+        cache.set_many(to_cache, CV_LEVEL_CACHE_SECONDS)
+    queue_cv_reads(unread)
+    return levels
+
+
+def queue_cv_reads(pks):
+    """Read the CV text, in the background, for these candidates (whose level
+    could still sharpen and whose CV text was never read) - the next page
+    load then shows the sharper level. Each candidate is tried at most once
+    a day, and at most CV_READ_BATCH per call."""
+    picked = []
+    for pk in pks:
+        if cache.add(f'edu_cv_read:{pk}', 1, CV_READ_RETRY_SECONDS):
+            picked.append(pk)
+            if len(picked) >= CV_READ_BATCH:
+                break
+    if picked:
+        threading.Thread(target=_read_cv_texts, args=(picked,), name='edu-cv-text', daemon=True).start()
+    return picked
 
 
 def _read_cv_texts(pks):
@@ -186,6 +232,7 @@ def _read_cv_texts(pks):
         for candidate in Candidate.objects.filter(pk__in=pks):
             try:
                 cv_text.get_cv_text(candidate)
+                cache.delete(_cv_level_key(candidate.pk))
             except Exception:  # noqa: BLE001 - one bad CV must not stop the rest
                 logger.exception('Reading CV text for candidate %s failed', candidate.pk)
     finally:
