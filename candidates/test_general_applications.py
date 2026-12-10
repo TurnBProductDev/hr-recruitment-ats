@@ -229,28 +229,39 @@ class RepositoryTests(TestCase):
         self.mba = Candidate.objects.create(full_name='Binu', email='binu@example.com', job=self.closed,
                                             qualification='MBA', source='LinkedIn')
         CandidateEducation.objects.create(candidate=self.mba, qualification='BBA')
-        self.held = Candidate.objects.create(full_name='Chitra', email='chitra@example.com', job=self.closed,
-                                             qualification='B.Tech', status=S.SHORTLISTED)
+        self.qualified = Candidate.objects.create(full_name='Chitra', email='chitra@example.com', job=self.closed,
+                                                  qualification='B.Tech', status=S.SHORTLISTED)
+        self.round1 = Candidate.objects.create(full_name='Dev', email='dev@example.com', job=self.closed,
+                                               qualification='BCA', status=S.ROUND1)
         self.url = reverse('candidate_repository')
         self.all_scopes = {'scoped': '1', 'scope': ''}  # include closed positions
 
-    def test_education_column_and_no_source_filter(self, _read):
+    def test_education_column_and_source_filter(self, _read):
         page = self.client.get(self.url, self.all_scopes)
         self.assertContains(page, '<th>Education</th>', html=True)
         self.assertContains(page, 'Degree+MBA')
-        self.assertNotContains(page, 'All sources')
+        self.assertContains(page, 'All sources')
         self.assertContains(page, 'Bulk Mapping')
+
+    def test_source_filter_works_on_every_tab(self, _read):
+        page = self.client.get(self.url, {**self.all_scopes, 'source': 'Linked In'})
+        self.assertEqual([c.pk for c in page.context['candidates']], [self.mba.pk])
+        self.assertEqual(page.context['tab_counts'], {S.OPEN: 1})
+        page = self.client.get(self.url, {**self.all_scopes, 'source': 'Linked In', 'tab': 'shortlisted'})
+        self.assertEqual(list(page.context['candidates']), [])
 
     def test_education_filter_applies_to_list_and_tab_counts(self, _read):
         page = self.client.get(self.url, {**self.all_scopes, 'edu': E.BTECH})
         self.assertEqual([c.pk for c in page.context['candidates']], [self.btech.pk])
         self.assertEqual(page.context['tab_counts'], {S.OPEN: 1, S.SHORTLISTED: 1})
         options = {o['level']: o['n'] for o in page.context['education_options']}
-        self.assertEqual(options, {E.BTECH: 2, E.DEGREE_MBA: 1})
+        self.assertEqual(options, {E.BTECH: 2, E.DEGREE_MBA: 1, E.DEGREE: 1})
 
-    def test_bulk_mapping_only_offered_on_the_open_tab(self, _read):
-        page = self.client.get(self.url, {**self.all_scopes, 'tab': 'shortlisted'})
-        self.assertNotContains(page, 'id="bulkMapBtn"')
+    def test_bulk_mapping_offered_on_open_and_qualified_tabs_only(self, _read):
+        for tab, shown in (('open', True), ('shortlisted', True), ('round1', False), ('rejected', False)):
+            with self.subTest(tab=tab):
+                page = self.client.get(self.url, {**self.all_scopes, 'tab': tab})
+                (self.assertContains if shown else self.assertNotContains)(page, 'id="bulkMapBtn"')
 
     def test_export_has_education(self, _read):
         import io
@@ -262,19 +273,29 @@ class RepositoryTests(TestCase):
 
     @mock.patch('candidates.scoring.match_scoring.is_configured', return_value=True)
     @mock.patch('candidates.scoring.start_scoring')
-    def test_bulk_mapping_from_a_closed_position_maps_only_open_candidates(self, start_scoring, _configured, _read):
+    def test_bulk_mapping_maps_open_and_qualified_and_qualified_restart_as_open(self, start_scoring, _configured,
+                                                                                _read):
+        from .models import CandidateStatusHistory
+        ids = [self.btech.pk, self.mba.pk, self.qualified.pk, self.round1.pk]
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(reverse('candidate_bulk_map'), {
-                'job': self.analyst.pk, 'ids': [self.btech.pk, self.mba.pk, self.held.pk], 'next': self.url})
-        for c in (self.btech, self.mba, self.held):
+                'job': self.analyst.pk, 'ids': ids, 'next': self.url})
+        for c in (self.btech, self.mba, self.qualified, self.round1):
             c.refresh_from_db()
-        self.assertEqual(self.btech.job, self.analyst)
-        self.assertEqual(self.mba.job, self.analyst)
-        self.assertEqual(self.held.job, self.closed)  # Qualified, not Open: skipped
+        for c in (self.btech, self.mba, self.qualified):
+            self.assertEqual(c.job, self.analyst)
+            self.assertEqual(c.status, S.OPEN)
+        self.assertEqual(self.round1.job, self.closed)  # Round 1: skipped
+        self.assertEqual(self.round1.status, S.ROUND1)
+        h = CandidateStatusHistory.objects.get(candidate=self.qualified, new_status=S.OPEN)
+        self.assertEqual(h.old_status, S.SHORTLISTED)
+        self.assertIn('Restarted as Open', h.remarks)
         self.assertTrue(Note.objects.filter(candidate=self.btech, text__contains='Old Analyst -> Data Analyst').exists())
-        self.assertEqual(sorted(start_scoring.call_args[0][0]), sorted([self.btech.pk, self.mba.pk]))
-        messages = [str(m) for m in response.wsgi_request._messages]
-        self.assertTrue(any('1 skipped' in m for m in messages))
+        self.assertEqual(sorted(start_scoring.call_args[0][0]),
+                         sorted([self.btech.pk, self.mba.pk, self.qualified.pk]))
+        messages = ' '.join(str(m) for m in response.wsgi_request._messages)
+        self.assertIn('1 Qualified candidate restarted as Open', messages)
+        self.assertIn('1 skipped', messages)
 
     @mock.patch('candidates.scoring.start_scoring')
     def test_candidates_already_on_the_position_are_skipped(self, start_scoring, _read):
@@ -320,3 +341,32 @@ class CvLevelCacheTests(TestCase):
         with mock.patch('candidates.cv_text.get_cv_text'):
             E._read_cv_texts([c.pk])  # the background reader clears the cached level
         self.assertEqual(E.levels_for(Candidate.objects.all())[c.pk], E.BTECH_MBA)
+
+
+@mock.patch('candidates.education_level.queue_cv_reads')
+class FutureProspectsEducationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        job = Job.objects.create(title='Data Analyst', job_code='DA1', status=Job.Status.OPEN)
+        self.client.force_login(get_user_model().objects.create_superuser('hr', 'hr@example.com', 'pw'))
+        mk = lambda name, q: Candidate.objects.create(  # noqa: E731
+            full_name=name, email=f'{name}@example.com', job=job, qualification=q,
+            status=S.SCREENING_HOLD, hold_from_status=S.OPEN)
+        self.btech = mk('asha', 'B.Tech - VIT')
+        self.msc = mk('binu', 'MSc Statistics')
+
+    def test_education_column_and_filter(self, _read):
+        url = reverse('candidate_future_prospects')
+        page = self.client.get(url)
+        self.assertContains(page, '<th>Education</th>', html=True)
+        self.assertContains(page, 'Clear Filters')
+        page = self.client.get(url, {'edu': E.MASTERS})
+        self.assertEqual([c.pk for c in page.context['candidates']], [self.msc.pk])
+
+    def test_export_has_education(self, _read):
+        import io
+        import openpyxl
+        response = self.client.get(reverse('candidate_future_prospects_export'), {'edu': E.BTECH})
+        rows = list(openpyxl.load_workbook(io.BytesIO(response.content)).active.values)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][rows[0].index('Education')], E.BTECH)

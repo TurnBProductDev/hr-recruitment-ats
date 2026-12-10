@@ -639,7 +639,7 @@ class CandidateRepositoryListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
 
     def _filtered_queryset(self, applied_dates=True):
         """Candidates matching every filter that applies across tabs (vacancy,
-        open-vacancies-only, CV score, applied date range, search) but not the
+        open-vacancies-only, source, CV score, applied date range, search) but not the
         tab/status itself. Shared by get_queryset() and the tab-pill counts,
         so switching a filter updates both the list and the counts together."""
         qs = Candidate.objects.all()
@@ -650,6 +650,10 @@ class CandidateRepositoryListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
 
         if self._scope() == 'open':
             qs = qs.filter(job__status=Job.Status.OPEN, job__is_archived=False)
+
+        source = self.request.GET.get('source')
+        if source:
+            qs = qs.filter(source=source)
 
         score_band = SCORE_BAND_FILTERS.get(self.request.GET.get('score'))
         if score_band:
@@ -836,8 +840,10 @@ class CandidateRepositoryListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         ctx['education_options'] = [{'level': level, 'n': level_counts[level]}
                                     for level in education_level.LEVELS if level_counts.get(level)]
         ctx['selected_education'] = self.selected_education()
-        # Bulk Mapping (Open tab only - only Open candidates can be mapped).
-        ctx['show_bulk_map'] = ctx['tab'] == 'open'
+        ctx['sources'] = (Candidate.objects.exclude(source__isnull=True).exclude(source='')
+                          .values_list('source', flat=True).distinct().order_by('source'))
+        # Bulk Mapping: Open and Qualified tabs (only those two statuses can be mapped).
+        ctx['show_bulk_map'] = ctx['tab'] in ('open', 'shortlisted')
         if ctx['show_bulk_map']:
             ctx['filtered_ids'] = [c.pk for c in ctx['candidates']]
             ctx['map_job_options'] = (Job.objects.filter(status=Job.Status.OPEN, is_archived=False)
@@ -1032,7 +1038,25 @@ class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListVie
             qs = qs.filter(suggested_role_text=role[len(TYPED_ROLE_PREFIX):])
         elif role:
             qs = qs.filter(suggested_role_id=role)
-        return qs.order_by('-held_at')
+
+        # Education isn't stored (candidates/education_level.py), so it's
+        # filtered in Python: a list, which ListView and the export both take.
+        levels = self.education_levels()
+        wanted = set(self.selected_education())
+        rows = []
+        for c in qs.order_by('-held_at'):
+            c.education_level = levels.get(c.pk, education_level.NOT_CAPTURED)
+            if not wanted or c.education_level in wanted:
+                rows.append(c)
+        return rows
+
+    def selected_education(self):
+        return [e for e in self.request.GET.getlist('edu') if e]
+
+    def education_levels(self):
+        if not hasattr(self, '_education_levels'):
+            self._education_levels = education_level.levels_for(self.base_queryset())
+        return self._education_levels
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -1044,6 +1068,12 @@ class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListVie
         ctx['typed_role_options'] = sorted(set(
             self.base_queryset().exclude(suggested_role_text='').values_list('suggested_role_text', flat=True)))
         ctx['typed_role_prefix'] = TYPED_ROLE_PREFIX
+        level_counts = {}
+        for level in self.education_levels().values():
+            level_counts[level] = level_counts.get(level, 0) + 1
+        ctx['education_options'] = [{'level': level, 'n': level_counts[level]}
+                                    for level in education_level.LEVELS if level_counts.get(level)]
+        ctx['selected_education'] = self.selected_education()
         ctx['total'] = self.base_queryset().count()
         ctx['querystring'] = _querystring_without_page(self.request)
         u = self.request.user
@@ -1143,6 +1173,7 @@ class FutureProspectsExportView(GroupRequiredMixin, _ExcelExportMixin, View):
     columns = (
         ('Name', 'full_name'), ('Email', 'email'), ('Candidate Code', 'candidate_code'),
         ('Role', lambda c: c.job.title if c.job else ''),
+        ('Education', 'education_level'),
         ('Held At', lambda c: c.held_at.strftime('%Y-%m-%d') if c.held_at else ''),
         ('Hold Reason', lambda c: c.hold_reason or ''),
         ('Suggested Role', lambda c: (c.suggested_role.title if c.suggested_role
@@ -1677,13 +1708,15 @@ def _after_vacancy_change(candidates):
 
 
 class CandidateBulkMapView(GroupRequiredMixin, View):
-    """Bulk Mapping (General Applications, and the Repository's Open tab):
-    move the chosen candidates onto one open vacancy. Only Open candidates
-    are moved - anyone further along, rejected or on hold is skipped, as is
-    anyone already on that vacancy. Treated like a fresh application to the
-    vacancy: the 6-month repeat rule runs, then whoever is still Open is
-    scored automatically in the background, with the score cut-off applied
-    as for any new application (_after_vacancy_change)."""
+    """Bulk Mapping (General Applications, and the Repository's Open and
+    Qualified tabs): move the chosen candidates onto one open vacancy. Only
+    Open and Qualified candidates are moved - a Qualified one restarts as
+    Open for the new vacancy (logged in status history); anyone further
+    along, rejected or on hold is skipped, as is anyone already on that
+    vacancy. Treated like a fresh application to the vacancy: the 6-month
+    repeat rule runs, then whoever is still Open is scored automatically in
+    the background, with the score cut-off applied as for any new
+    application (_after_vacancy_change)."""
     allowed_groups = (HR_ADMIN, RECRUITER, HIRING_MANAGER)
 
     def post(self, request):
@@ -1697,17 +1730,25 @@ class CandidateBulkMapView(GroupRequiredMixin, View):
         candidates = []
         for i in range(0, len(ids), education_level.CHUNK):
             candidates += Candidate.objects.select_related('job').filter(
-                pk__in=ids[i:i + education_level.CHUNK], status=STATUS.OPEN).exclude(job=job)
+                pk__in=ids[i:i + education_level.CHUNK],
+                status__in=(STATUS.OPEN, STATUS.SHORTLISTED)).exclude(job=job)
         candidates.sort(key=lambda c: c.pk)
         skipped = len(ids) - len(candidates)
         if not candidates:
-            messages.info(request, 'Nothing was mapped: only Open candidates who aren\'t already on '
-                                   f'"{job.title}" can be mapped.')
+            messages.info(request, 'Nothing was mapped: only Open or Qualified candidates who aren\'t '
+                                   f'already on "{job.title}" can be mapped.')
             return redirect(back)
 
+        performed_by = _performed_by(request)
+        restarted = 0
         with transaction.atomic():
             for candidate in candidates:
                 old = candidate.job.title if candidate.job else 'None'
+                if candidate.status != STATUS.OPEN:
+                    services.change_status(
+                        candidate, STATUS.OPEN, user=request.user, performed_by=performed_by,
+                        remarks=f'Restarted as Open: moved from {old} to {job.title} by Bulk Mapping.')
+                    restarted += 1
                 candidate.job = job
                 candidate.save(update_fields=['job', 'updated_at'] + _clear_match_score(candidate))
                 Note.objects.create(candidate=candidate, author=request.user,
@@ -1717,13 +1758,15 @@ class CandidateBulkMapView(GroupRequiredMixin, View):
         mapped = len(candidates)
         message = (f'{mapped} candidate{"s" if mapped != 1 else ""} mapped to "{job.title}" '
                    f'(Open Applications).')
+        if restarted:
+            message += f' {restarted} Qualified candidate{"s" if restarted != 1 else ""} restarted as Open.'
         if eligible:
             message += f' Scoring {len(eligible)} in the background.'
         if rejected:
             message += (f' {rejected} auto-rejected as repeat application{"s" if rejected != 1 else ""} '
                         f'for this position (6-month rule).')
         if skipped:
-            message += (f' {skipped} skipped: not Open, or already on this position.')
+            message += (f' {skipped} skipped: not Open or Qualified, or already on this position.')
         messages.success(request, message)
         return redirect(back)
 

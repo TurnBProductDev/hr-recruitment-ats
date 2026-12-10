@@ -36,6 +36,7 @@
 .repo-date-group input { max-width:135px; }
 .repo-toolbar .form-select, .repo-toolbar .form-control { font-size:.82rem; }
 .repo-export-slot { margin-left:auto; }
+.repo-right-actions { margin-left:auto; display:flex; gap:8px; align-items:flex-end; }
 .repo-export-slot .dt-buttons .btn { white-space:nowrap; }
 
 .repo-edu { display:inline-block; padding:2px 8px; border-radius:10px; font-size:.75rem; font-weight:600;
@@ -86,6 +87,7 @@
 @media (max-width: 900px) {
   .repo-toolbar { align-items:stretch; }
   .repo-export-slot { margin-left:0; }
+  .repo-right-actions { margin-left:0; }
 }
 </style>
 {% endblock %}
@@ -120,6 +122,15 @@
           <option value="">All vacancies</option>
           {% for job in jobs %}
           <option value="{{ job.id }}" {% if request.GET.job == job.id|stringformat:"s" %}selected{% endif %}>{{ job.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label mb-0">Source</label>
+        <select name="source" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width:140px;">
+          <option value="">All sources</option>
+          {% for s in sources %}
+          <option value="{{ s }}" {% if request.GET.source == s %}selected{% endif %}>{{ s }}</option>
           {% endfor %}
         </select>
       </div>
@@ -264,7 +275,8 @@
         <i class="bi bi-diagram-3"></i> Bulk Mapping
       </button>
       {% endif %}{% endif %}
-      <a href="{% url 'candidate_repository_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app repo-export-slot">
+      <div class="repo-right-actions">
+      <a href="{% url 'candidate_repository_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app">
         <i class="bi bi-file-earmark-excel"></i> Export to Excel
       </a>
       {% comment %}
@@ -274,6 +286,7 @@
         link would just have it re-applied.
       {% endcomment %}
       <a href="?tab={{ tab }}&amp;setfilter=1&amp;scoped=1&amp;scope=open&amp;job=" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-circle"></i> Clear Filters</a>
+      </div>
     </div>
 
     {% if is_hr_admin or is_recruiter or is_hiring_manager %}
@@ -484,10 +497,11 @@
             <option value="">Choose a position&hellip;</option>
             {% for j in map_job_options %}<option value="{{ j.id }}">{{ j.title }}</option>{% endfor %}
           </select>
-          <p class="text-muted small mt-3 mb-0">They stay in Open Applications, now for the new position, and are
-            scored automatically against it. The usual rules apply: a repeat application for the same position
-            within 6 months is auto-rejected, and a score below the position's cut-off is auto-rejected.
-            Anyone already on the chosen position is skipped.</p>
+          <p class="text-muted small mt-3 mb-0">They go to Open Applications for the new position
+            {% if tab == 'shortlisted' %}(Qualified candidates <strong>restart as Open</strong>, recorded in their
+            status history){% endif %} and are scored automatically against it. The usual rules apply: a repeat
+            application for the same position within 6 months is auto-rejected, and a score below the position's
+            cut-off is auto-rejected. Anyone already on the chosen position is skipped.</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-app btn-sm" data-bs-dismiss="modal">Cancel</button>

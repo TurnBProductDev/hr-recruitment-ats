@@ -14,6 +14,10 @@
 .ga-search-wrap .bi-search { position:absolute; left:11px; top:50%; transform:translateY(-50%); color:var(--text-muted); font-size:.8rem; pointer-events:none; }
 .ga-search-wrap input { padding-left:30px; }
 .ga-export-slot { margin-left:auto; }
+.ga-right-actions { margin-left:auto; display:flex; gap:8px; align-items:flex-end; }
+.ga-edu { display:inline-block; padding:2px 8px; border-radius:10px; font-size:.75rem; font-weight:600;
+          background:var(--bg-hover); color:var(--text-primary); white-space:nowrap; }
+.ga-edu-muted { color:var(--text-muted); font-weight:400; font-style:italic; background:none; padding-left:0; }
 .ga-export-slot .dt-buttons .btn { white-space:nowrap; }
 
 .ga-bulkbar { display:none; align-items:center; gap:14px; padding:10px 18px; background:var(--bg-hover); border-bottom:1px solid var(--border-color); flex-wrap:wrap; }
@@ -38,6 +42,7 @@
 @media (max-width: 900px) {
   .ga-toolbar { align-items:stretch; }
   .ga-export-slot { margin-left:0; }
+  .ga-right-actions { margin-left:0; }
 }
 </style>
 {% endblock %}
@@ -69,11 +74,36 @@
           {% endfor %}
         </select>
       </div>
+      <div>
+        <label class="form-label small text-muted mb-0 d-block">Education</label>
+        <div class="dropdown">
+          <button class="form-select form-select-sm text-start" type="button" id="eduFilter"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" style="min-width:160px;">
+            <span id="eduFilterLabel">All education</span>
+          </button>
+          <div class="dropdown-menu p-2" style="min-width: 220px; max-height: 300px; overflow-y: auto;">
+            {% for opt in education_options %}
+              <div class="form-check">
+                <input class="form-check-input edu-option" type="checkbox" name="edu"
+                       value="{{ opt.level }}" id="edu{{ forloop.counter }}"
+                       {% if opt.level in selected_education %}checked{% endif %}>
+                <label class="form-check-label" for="edu{{ forloop.counter }}">
+                  {{ opt.level }} <span class="text-muted">({{ opt.n }})</span>
+                </label>
+              </div>
+            {% empty %}
+              <div class="text-muted small px-1">No candidates.</div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
       <button type="submit" class="btn btn-sm btn-outline-app"><i class="bi bi-search"></i> Search</button>
-      <a href="{% url 'candidate_future_prospects' %}" class="btn btn-sm btn-outline-secondary">Clear</a>
-      <a href="{% url 'candidate_future_prospects_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app ga-export-slot">
-        <i class="bi bi-file-earmark-excel"></i> Export to Excel
-      </a>
+      <div class="ga-right-actions">
+        <a href="{% url 'candidate_future_prospects_export' %}?{{ querystring }}" class="btn btn-sm btn-outline-app">
+          <i class="bi bi-file-earmark-excel"></i> Export to Excel
+        </a>
+        <a href="{% url 'candidate_future_prospects' %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-x-circle"></i> Clear Filters</a>
+      </div>
     </div>
 
     {% if is_hr_admin or is_recruiter or is_hiring_manager %}
@@ -102,7 +132,7 @@
             {% if is_hr_admin or is_recruiter or is_hiring_manager %}<th class="no-export" style="width:2rem">
               <input type="checkbox" class="form-check-input" id="selectAll" title="Select all on this page">
             </th>{% endif %}
-            <th>Candidate</th><th>Vacancy</th><th>Source</th><th>Held Since</th><th>Reason</th><th>Suggested Role</th><th class="text-end">Actions</th>
+            <th>Candidate</th><th>Vacancy</th><th>Education</th><th>Source</th><th>Held Since</th><th>Reason</th><th>Suggested Role</th><th class="text-end">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -117,6 +147,13 @@
               <div class="ga-meta">{{ c.email }} &middot; {{ c.candidate_code }}</div>
             </td>
             <td>{{ c.job.title|default:"-" }}</td>
+            <td>
+              {% if c.education_level == 'Not captured' or c.education_level == 'Other' %}
+                <span class="ga-edu ga-edu-muted" title="{{ c.qualification|default:'No education found on the CV' }}">{{ c.education_level }}</span>
+              {% else %}
+                <span class="ga-edu" title="{{ c.qualification|default:'' }}">{{ c.education_level }}</span>
+              {% endif %}
+            </td>
             <td>{{ c.source|default:"-" }}</td>
             <td>
               {% if c.held_at %}{{ c.held_at|date:"d M Y" }}
@@ -156,7 +193,7 @@
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="8" class="text-muted">No candidates on hold before screening.</td></tr>
+          <tr><td colspan="9" class="text-muted">No candidates on hold before screening.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -204,6 +241,16 @@
 {% block extra_js %}
 <script>
 $(function () {
+  function refreshEduLabel() {
+    var checked = $('.edu-option:checked');
+    var text = 'All education';
+    if (checked.length === 1) { text = checked[0].value; }
+    else if (checked.length > 1) { text = checked.length + ' levels selected'; }
+    $('#eduFilterLabel').text(text);
+  }
+  $('.edu-option').on('change', refreshEduLabel);
+  refreshEduLabel();
+
   $('#prospectsTable').DataTable({
     order: [], dom: 'rtip', pageLength: 25,
     columnDefs: [{ targets: 'no-export', orderable: false, searchable: false }],
