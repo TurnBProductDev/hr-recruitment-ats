@@ -793,7 +793,7 @@ html { scroll-behavior: smooth; }
                   <option value="NOT_TURNED_UP">Not turned up</option>
                 </select>
               </div>
-              <div class="col-12"><textarea name="message" class="form-control form-control-sm" rows="2" placeholder="Remarks…"></textarea></div>
+              <div class="col-12"><textarea name="message" class="form-control form-control-sm" rows="2" placeholder="Remarks…" data-remark-assist></textarea></div>
             </div>
             <div class="text-end mt-2"><button type="submit" class="btn btn-sm btn-outline-app js-savebtn">Add Log</button></div>
           </form>
@@ -1031,7 +1031,7 @@ html { scroll-behavior: smooth; }
         {% include "candidates/_reject_reason_fields.html" with hidden=True %}
         <div class="mb-1">
           <label class="form-label" for="decisionRemarks"><span id="decisionRemarksLabel">Remarks</span> <span class="text-danger" id="decisionRemarksReq">*</span></label>
-          <textarea id="decisionRemarks" class="form-control" rows="4"></textarea>
+          <textarea id="decisionRemarks" class="form-control" rows="4" data-remark-assist></textarea>
         </div>
       </div>
       <div class="modal-footer">
@@ -1081,7 +1081,7 @@ html { scroll-behavior: smooth; }
           </div>
           <div class="mb-1">
             <label class="form-label">Remarks / Reason <span class="text-danger">*</span></label>
-            <textarea name="reason" class="form-control" rows="3" required></textarea>
+            <textarea name="reason" class="form-control" rows="3" required data-remark-assist></textarea>
           </div>
         </div>
         <div class="modal-footer">

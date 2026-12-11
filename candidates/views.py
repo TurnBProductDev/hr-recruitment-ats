@@ -1952,6 +1952,26 @@ class CandidateScreeningQuestionsView(GroupRequiredMixin, View):
                      {'candidate': candidate, 'guide': guide, 'error': error})
 
 
+def apply_stage_action(candidate, target_status, user, performed_by, reason, reject_code=None, reject_other=None):
+    """The work behind a stage button (Qualified, Shortlisted, Cleared, Hold,
+    Reject, Reopen, Blacklist) once its checks have passed: log a Tele
+    Screening call as attended, settle the round's interview, then change
+    the status with its history row. Shared by CandidateStatusActionView and
+    Ask the ATS's confirmed actions (chatbot/actions.py), so both behave the
+    same."""
+    source_status = candidate.hold_from_status if candidate.status == STATUS.SCREENING_HOLD else candidate.status
+    _auto_log_call_attended(candidate, source_status, reason, user)
+
+    _settle_round_interview(candidate, target_status)
+
+    if target_status == STATUS.BLACKLISTED:
+        services.blacklist_candidate(candidate, reason, user=user, performed_by=performed_by)
+    else:
+        services.change_status(candidate, target_status, user=user,
+                               remarks=reason or None, performed_by=performed_by,
+                               reject_reason=reject_code, reject_reason_other=reject_other)
+
+
 class CandidateStatusActionView(GroupRequiredMixin, View):
     """Generic POST-only status transition for the Candidate Repository
     workflow (Open -> Shortlisted -> Round1 -> Interview -> FinalSelection
@@ -1978,17 +1998,8 @@ class CandidateStatusActionView(GroupRequiredMixin, View):
             messages.error(request, REMARKS_REQUIRED)
             return redirect(request.POST.get('next') or reverse('candidate_timeline', args=[pk]))
 
-        source_status = candidate.hold_from_status if candidate.status == STATUS.SCREENING_HOLD else candidate.status
-        _auto_log_call_attended(candidate, source_status, reason, request.user)
-
-        _settle_round_interview(candidate, self.target_status)
-
-        if self.target_status == STATUS.BLACKLISTED:
-            services.blacklist_candidate(candidate, reason, user=request.user, performed_by=performed_by)
-        else:
-            services.change_status(candidate, self.target_status, user=request.user,
-                                   remarks=reason or None, performed_by=performed_by,
-                                   reject_reason=reject_code, reject_reason_other=reject_other)
+        apply_stage_action(candidate, self.target_status, request.user, performed_by, reason,
+                           reject_code=reject_code, reject_other=reject_other)
         messages.success(request, f'{candidate.full_name} moved to "{candidate.status_label}".')
         next_url = request.POST.get('next')
         return redirect(next_url or reverse('candidate_timeline', args=[pk]))

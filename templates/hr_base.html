@@ -233,6 +233,9 @@
 <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.bootstrap5.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.html5.min.js"></script>
+{% if user.is_authenticated %}
+<script src="{% static 'js/remark_assist.js' %}?v=1" data-tidy-url="{% url 'tidy_remarks' %}"></script>
+{% endif %}
 {% block extra_js %}{% endblock %}
 {% if user.is_authenticated and not is_interviewer_portal %}{% if is_hr_admin or is_recruiter or is_hiring_manager %}
   {% include "chatbot/_widget.html" %}

@@ -70,6 +70,22 @@
 .askats-form textarea { flex: 1; resize: none; height: 42px; max-height: 110px; border: 1px solid var(--border-color); border-radius: 10px; padding: 9px 11px; font-size: .84rem; background: var(--bg-surface); color: var(--text-primary); }
 .askats-form button { border: none; border-radius: 10px; background: var(--primary-green, #0e6f6b); color: #fff; padding: 0 14px; }
 .askats-form button:disabled { opacity: .5; }
+.askats-form .askats-mic { background: var(--bg-hover); color: var(--text-primary); border: 1px solid var(--border-color); }
+.askats-form .askats-mic.on { background: #dc3545; border-color: #dc3545; color: #fff; animation: askats-pulse 1.2s ease-in-out infinite; }
+@keyframes askats-pulse { 50% { box-shadow: 0 0 0 4px rgba(220,53,69,.25); } }
+.askats-card { align-self: flex-start; max-width: 92%; border: 1px solid var(--primary-green, #0e6f6b); border-radius: 12px;
+  background: var(--bg-surface); padding: 10px 12px; font-size: .8rem; }
+.askats-card.reject { border-color: #dc3545; }
+.askats-card .h { font-weight: 700; margin-bottom: 6px; }
+.askats-card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0 0 8px; }
+.askats-card dt { color: var(--text-muted); font-weight: 500; } .askats-card dd { margin: 0; white-space: pre-wrap; }
+.askats-card .acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.askats-card .acts button { border-radius: 8px; font-size: .76rem; padding: 3px 12px; border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); }
+.askats-card .acts .ok { background: var(--primary-green, #0e6f6b); border-color: var(--primary-green, #0e6f6b); color: #fff; }
+.askats-card.reject .acts .ok { background: #dc3545; border-color: #dc3545; }
+.askats-card .res { font-size: .76rem; margin-top: 6px; }
+.askats-card .res.good { color: #0e8c74; } .askats-card .res.bad { color: #dc3545; }
+@media (prefers-reduced-motion: reduce) { .askats-form .askats-mic.on { animation: none; } }
 .askats-foot { font-size: .64rem; color: var(--text-muted); text-align: center; padding: 0 10px 8px; }
 </style>
 
@@ -94,7 +110,7 @@
   <span class="dot" aria-hidden="true"></span>
 </button>
 <div id="askats-panel" role="dialog" aria-modal="true" aria-label="Ask the ATS" hidden
-     data-ask-url="{% url 'chatbot_ask' %}"
+     data-ask-url="{% url 'chatbot_ask' %}" data-action-url="{% url 'chatbot_confirm_action' %}"
      data-candidate-id="{% if request.resolver_match.url_name == 'candidate_timeline' %}{{ candidate.pk|default:'' }}{% endif %}"
      data-candidate-name="{% if request.resolver_match.url_name == 'candidate_timeline' %}{{ candidate.full_name|default:'' }}{% endif %}">
   <div class="askats-head">
@@ -114,9 +130,10 @@
   <form class="askats-form" id="askats-form">
     {% csrf_token %}
     <textarea id="askats-input" rows="1" placeholder="Ask about candidates, numbers, or how to…" aria-label="Your question"></textarea>
+    <button type="button" id="askats-mic" class="askats-mic" hidden aria-label="Ask by voice" title="Ask by voice (English)"><i class="bi bi-mic-fill"></i></button>
     <button type="submit" id="askats-send" aria-label="Send"><i class="bi bi-send-fill"></i></button>
   </form>
-  <div class="askats-foot">Read-only AI assistant - check important details on the candidate's page.</div>
+  <div class="askats-foot">{% if is_hr_admin or is_recruiter %}AI assistant - it only changes a candidate after you click Confirm. Check important details on the candidate's page.{% else %}Read-only AI assistant - check important details on the candidate's page.{% endif %}</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
@@ -129,6 +146,7 @@
   var list = document.getElementById('askats-msgs'), form = document.getElementById('askats-form');
   var input = document.getElementById('askats-input'), send = document.getElementById('askats-send');
   var candId = panel.dataset.candidateId, candName = panel.dataset.candidateName;
+  var canAct = {% if is_hr_admin or is_recruiter %}true{% else %}false{% endif %};
   var busy = false;
 
   function load() { try { return JSON.parse(sessionStorage.getItem(KEY)) || []; } catch (e) { return []; } }
@@ -148,11 +166,72 @@
     list.appendChild(div);
     list.scrollTop = list.scrollHeight;
   }
+  // A suggested change: details plus Confirm / Cancel. Nothing happens until
+  // Confirm, which posts the signed token (chatbot/actions.py checks it all again).
+  function actionCard(a, hi, ai) {
+    var card = document.createElement('div');
+    card.className = 'askats-card' + (a.kind === 'reject' ? ' reject' : '');
+    var h = document.createElement('div'); h.className = 'h'; h.textContent = a.title; card.appendChild(h);
+    var dl = document.createElement('dl');
+    (a.rows || []).forEach(function (r) {
+      var dt = document.createElement('dt'); dt.textContent = r.label;
+      var dd = document.createElement('dd'); dd.textContent = r.value;
+      dl.appendChild(dt); dl.appendChild(dd);
+    });
+    card.appendChild(dl);
+    var res = document.createElement('div'); res.className = 'res';
+    function showResult(state, text, url) {
+      res.className = 'res ' + (state === 'done' ? 'good' : 'bad');
+      res.textContent = text + ' ';
+      if (url) { var link = document.createElement('a'); link.href = url; link.textContent = 'Open their page'; res.appendChild(link); }
+    }
+    if (a.state) {
+      showResult(a.state, a.result || '', a.state === 'done' ? a.url : null);
+    } else {
+      var acts = document.createElement('div'); acts.className = 'acts';
+      var ok = document.createElement('button'); ok.type = 'button'; ok.className = 'ok';
+      ok.textContent = a.kind === 'reject' ? 'Confirm Reject' : 'Confirm';
+      var no = document.createElement('button'); no.type = 'button'; no.textContent = 'Cancel';
+      acts.appendChild(ok); acts.appendChild(no); card.appendChild(acts);
+      function settle(state, text, url) {
+        acts.remove();
+        a.state = state; a.result = text; delete a.token;
+        if (history[hi] && history[hi].actions) { history[hi].actions[ai] = a; }
+        if (state === 'done') {
+          history.push({role: 'assistant', content: 'Done: ' + text});
+        }
+        save(history);
+        showResult(state, text, state === 'done' ? url : null);
+      }
+      no.addEventListener('click', function () { settle('cancelled', 'Cancelled - nothing was changed.'); });
+      ok.addEventListener('click', function () {
+        ok.disabled = no.disabled = true; ok.textContent = 'Saving…';
+        fetch(panel.dataset.actionUrl, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': form.querySelector('[name=csrfmiddlewaretoken]').value},
+          body: JSON.stringify({token: a.token})
+        })
+          .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+          .catch(function () { return {ok: false, message: 'Could not reach the server - nothing was changed.'}; })
+          .then(function (d) {
+            a.url = d.url;
+            settle(d.ok ? 'done' : 'failed', d.message || (d.ok ? 'Done.' : 'Not done.'), d.url);
+          });
+      });
+    }
+    card.appendChild(res);
+    list.appendChild(card);
+    list.scrollTop = list.scrollHeight;
+  }
+
   function welcome() {
     var w = document.createElement('div');
     w.className = 'askats-welcome';
     w.innerHTML = 'Hi! I can answer questions about your candidates, vacancies, interviews and numbers, ' +
-      'and explain how to use the ATS. I can\'t change anything.';
+      'and explain how to use the ATS.' + (canAct
+        ? ' I can also add notes, qualify, hold, reject or reopen a candidate - you confirm each change first.'
+        : ' I can\'t change anything.');
     var chips = document.createElement('div'); chips.className = 'askats-chips';
     var ideas = candId
       ? ['Summarise this candidate', 'What are the key concerns for ' + (candName || 'this candidate') + '?',
@@ -170,7 +249,10 @@
   function render() {
     list.innerHTML = '';
     if (!history.length) { welcome(); return; }
-    history.forEach(function (m) { bubble(m.role, m.content, m.err); });
+    history.forEach(function (m, i) {
+      bubble(m.role, m.content, m.err);
+      (m.actions || []).forEach(function (a, j) { actionCard(a, i, j); });
+    });
   }
   // Three states: 'open' (centred pop-up over a blurred page), 'min'
   // (hidden, floating robot shown to bring it back) and 'closed'.
@@ -219,23 +301,54 @@
       body: JSON.stringify({messages: turns, candidate_id: candId || null})
     })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (data) { return {text: data.reply || 'No answer.', err: !!data.error}; })
+      .then(function (data) { return {text: data.reply || 'No answer.', err: !!data.error, actions: data.actions || []}; })
       .catch(function () { return {text: 'Sorry - I could not reach the server. Please try again.', err: true}; })
       .then(function (res) {
         typing.remove();
-        history.push({role: 'assistant', content: res.text, err: res.err}); save(history);
+        var entry = {role: 'assistant', content: res.text, err: res.err};
+        if (res.actions && res.actions.length) entry.actions = res.actions;
+        history.push(entry); save(history);
         bubble('assistant', res.text, res.err);
+        (entry.actions || []).forEach(function (a, j) { actionCard(a, history.length - 1, j); });
         if (state !== 'open') mini.classList.add('unread');
         busy = false; send.disabled = false; input.focus();
       });
   }
 
   fab.addEventListener('click', function () { setState('open'); });
-  document.getElementById('askats-close').addEventListener('click', function () { setOpen(false); });
+  document.getElementById('askats-close').addEventListener('click', function () { stopMic(); setOpen(false); });
   document.getElementById('askats-clear').addEventListener('click', function () {
     history = []; save(history); render(); input.focus();
   });
-  form.addEventListener('submit', function (e) { e.preventDefault(); ask(input.value); });
+  form.addEventListener('submit', function (e) { e.preventDefault(); stopMic(); ask(input.value); });
+
+  // Ask by voice: the browser's speech recognition (static/js/remark_assist.js);
+  // the question is sent when you stop speaking. Hidden where unsupported.
+  var micBtn = document.getElementById('askats-mic'), micHandle = null;
+  function stopMic() { if (micHandle) micHandle.stop(); }
+  if (window.RemarkAssist && window.RemarkAssist.supported) {
+    micBtn.hidden = false;
+    micBtn.addEventListener('click', function () {
+      if (micHandle) { stopMic(); return; }
+      if (busy) return;
+      var spoken = '';
+      input.value = '';
+      micHandle = window.RemarkAssist.listen({
+        onText: function (chunk) { spoken = (spoken + ' ' + chunk).trim(); input.value = spoken; },
+        onInterim: function (t) { input.value = (spoken + ' ' + t).trim(); },
+        onError: function (m) { input.placeholder = m; },
+        onEnd: function () {
+          micHandle = null; micBtn.classList.remove('on');
+          micBtn.innerHTML = '<i class="bi bi-mic-fill"></i>';
+          input.placeholder = 'Ask about candidates, numbers, or how to…';
+          if (spoken) { ask(spoken); }
+        }
+      });
+      if (!micHandle) return;
+      micBtn.classList.add('on'); micBtn.innerHTML = '<i class="bi bi-stop-fill"></i>';
+      input.placeholder = 'Listening… tap stop when done';
+    });
+  }
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input.value); }
   });

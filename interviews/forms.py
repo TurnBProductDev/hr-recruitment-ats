@@ -229,7 +229,7 @@ class InterviewResultForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Interview
         fields = ['status', 'result', 'score', 'feedback']
-        widgets = {'feedback': forms.Textarea(attrs={'rows': 3})}
+        widgets = {'feedback': forms.Textarea(attrs={'rows': 3, 'data-remark-assist': ''})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

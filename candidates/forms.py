@@ -83,7 +83,8 @@ class CandidateNoteForm(BootstrapFormMixin, forms.ModelForm):
     class Meta:
         model = Note
         fields = ['text']
-        widgets = {'text': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Add a note about this candidate...'})}
+        widgets = {'text': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Add a note about this candidate...',
+                                                 'data-remark-assist': ''})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -95,7 +96,8 @@ class CommunicationLogForm(BootstrapFormMixin, forms.ModelForm):
         model = CommunicationLog
         fields = ['channel', 'outcome', 'message']
         labels = {'message': 'Remarks'}
-        widgets = {'message': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Enter remarks...'})}
+        widgets = {'message': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Enter remarks...',
+                                                    'data-remark-assist': ''})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

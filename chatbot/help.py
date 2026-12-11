@@ -81,6 +81,18 @@ HOW DO I...
 - See today's activity: Home > Daily View (pick a date range).
 - Add a user or change roles: account menu > Users.
 
+VOICE AND AI HELP WITH REMARKS
+- Every remarks box (stage decisions, call logs, notes, Move to Future, bulk reasons, interview feedback) has a
+  "Speak" button: click it, speak in English, click Stop. The words are added to the box. Works in Chrome, Edge
+  and Safari (allow the microphone when asked); in other browsers use the phone keyboard's mic.
+- After you stop speaking, pause typing, or click "Tidy up", the AI suggests a cleaned-up version (grammar
+  fixed, long remarks shortened to 100 words, facts kept). "Use this" puts it in the box (you can still edit);
+  "Keep mine" leaves your text. Nothing is saved until you click the form's own Save / Confirm.
+- Ask the ATS has a mic button too: tap it, ask your question, and it is sent when you stop speaking.
+- HR Admin and Recruiter can ask Ask the ATS to add a note, qualify / shortlist / clear (move to the next
+  stage), hold, reject (with a Reject Reason, no email) or reopen a candidate. It shows a card - nothing
+  changes until you click Confirm. Hire, Blacklist, emails and scheduling stay on the candidate's page.
+
 WHAT IS...
 - CV Score: the AI's 0-100 read of how well the candidate fits their vacancy, from the full CV (when readable),
   the job description and must-haves. Bands: 85-100 Strong Fit; 70-84 Strong Potential - Minor Gaps; 55-69

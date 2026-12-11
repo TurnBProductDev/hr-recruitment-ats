@@ -1,0 +1,216 @@
+"""Ask the ATS actions (propose -> Confirm), the remarks clean-up endpoint
+and the remarks helper on the pages. Azure OpenAI is mocked.
+
+    DB_ENGINE=sqlite python manage.py test chatbot
+"""
+import json
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from candidates.models import Candidate, CommunicationLog, Note
+from candidates.permissions import HIRING_MANAGER, HR_ADMIN, INTERVIEWER, RECRUITER
+from jobs.models import Job
+
+from . import actions, engine, remarks
+
+S = Candidate.Status
+AI = dict(AZURE_OPENAI_ENDPOINT='https://x.openai.azure.com', AZURE_OPENAI_KEY='k')
+
+
+def _user(name, group):
+    u = get_user_model().objects.create_user(name, f'{name}@example.com', 'pw', first_name=name.title())
+    u.groups.add(Group.objects.get_or_create(name=group)[0])
+    return u
+
+
+def _resp(message):
+    r = mock.Mock(status_code=200)
+    r.json.return_value = {'choices': [{'message': message}]}
+    return r
+
+
+class ActionCheckTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.job = Job.objects.create(job_code='SA1', title='Sales Associate')
+        self.c = Candidate.objects.create(full_name='Ajay Anand', email='ajay@example.com', job=self.job)
+        self.hr = _user('hr', HR_ADMIN)
+
+    def propose(self, **args):
+        return actions.check({'candidate_id': self.c.pk, **args})
+
+    def confirm(self, proposal, user=None):
+        return actions.run(actions.make_token(proposal, user or self.hr), user or self.hr)
+
+    def test_advance_follows_the_stage_buttons(self):
+        p = self.propose(action='advance', remarks='Good CV')
+        self.assertEqual(p['target'], S.SHORTLISTED)
+        self.confirm(p)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.SHORTLISTED)
+        row = self.c.history.latest('changed_at')
+        self.assertEqual(row.performed_by, 'Hr (via Ask the ATS)')
+        self.assertEqual(row.remarks, 'Good CV')
+        # From Tele Screening, "advance" = Shortlisted (Round 1), and logs the call as attended - like the button.
+        self.confirm(self.propose(action='advance', remarks='Call went well'))
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.ROUND1)
+        self.assertTrue(CommunicationLog.objects.filter(candidate=self.c, outcome='ATTENDED').exists())
+
+    def test_hire_is_not_offered(self):
+        self.c.status = S.FINAL_SELECTION
+        self.c.save()
+        with self.assertRaises(actions.ActionError):
+            self.propose(action='advance', remarks='Hire')
+
+    def test_remarks_required_except_reject(self):
+        with self.assertRaises(actions.ActionError):
+            self.propose(action='hold')
+        with self.assertRaises(actions.ActionError):
+            self.propose(action='reject')  # no reason
+        p = self.propose(action='reject', reject_reason='ctc_mismatch')
+        self.confirm(p)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.REJECTED)
+        self.assertEqual(self.c.history.latest('changed_at').reject_reason, 'CTC_MISMATCH')
+
+    def test_hold_and_reopen(self):
+        self.confirm(self.propose(action='hold', remarks='Waiting for budget'))
+        self.c.refresh_from_db()
+        self.assertEqual((self.c.status, self.c.hold_from_status), (S.SCREENING_HOLD, S.OPEN))
+        with self.assertRaises(actions.ActionError):
+            self.propose(action='reopen', remarks='x')   # only Rejected can be reopened
+        self.c.status = S.REJECTED
+        self.c.save()
+        self.confirm(self.propose(action='reopen', remarks='Budget approved'))
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.OPEN)
+
+    def test_note(self):
+        self.confirm(self.propose(action='add_note', remarks='Prefers Kochi'))
+        self.assertEqual(Note.objects.get(candidate=self.c).text, 'Prefers Kochi (via Ask the ATS)')
+
+    def test_token_is_single_use_and_status_must_not_change(self):
+        p = self.propose(action='hold', remarks='Later')
+        token = actions.make_token(p, self.hr)
+        actions.run(token, self.hr)
+        with self.assertRaises(actions.ActionError):
+            actions.run(token, self.hr)
+        stale = self.propose(action='reject', reject_reason='ROLE_FIT')
+        self.c.status = S.SHORTLISTED   # someone acted in the app meanwhile
+        self.c.hold_from_status = ''
+        self.c.save()
+        with self.assertRaises(actions.ActionError):
+            self.confirm(stale)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.SHORTLISTED)
+
+    def test_tampered_or_foreign_token_refused(self):
+        p = self.propose(action='hold', remarks='Later')
+        token = actions.make_token(p, self.hr)
+        with self.assertRaises(actions.ActionError):
+            actions.run(token[:-2] + 'xx', self.hr)
+        other = _user('rec', RECRUITER)
+        with self.assertRaises(actions.ActionError):
+            actions.run(token, other)
+
+    def test_hiring_manager_cannot_act(self):
+        hm = _user('hm', HIRING_MANAGER)
+        self.assertFalse(actions.can_act(hm))
+        p = self.propose(action='hold', remarks='Later')
+        with self.assertRaises(actions.ActionError):
+            actions.run(actions.make_token(p, hm), hm)
+
+
+@override_settings(**AI)
+class ChatActionFlowTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.job = Job.objects.create(job_code='SA1', title='Sales Associate')
+        self.c = Candidate.objects.create(full_name='Ajay Anand', email='ajay@example.com', job=self.job)
+
+    def ask(self, user):
+        call = _resp({'content': None, 'tool_calls': [{'id': 't1', 'type': 'function', 'function': {
+            'name': 'propose_action',
+            'arguments': json.dumps({'action': 'hold', 'candidate_id': self.c.pk, 'remarks': 'Budget on hold'})}}]})
+        final = _resp({'content': 'Click Confirm to put Ajay on Hold.'})
+        self.client.force_login(user)
+        with mock.patch('chatbot.engine.requests.post', side_effect=[call, final]) as post:
+            resp = self.client.post(reverse('chatbot_ask'), json.dumps(
+                {'messages': [{'role': 'user', 'content': 'hold ajay, budget on hold'}]}),
+                content_type='application/json')
+        return resp.json(), post
+
+    def test_recruiter_gets_card_and_confirm_applies_it(self):
+        data, post = self.ask(_user('rec', RECRUITER))
+        self.assertIn('propose_action', [t['function']['name'] for t in post.call_args_list[0].kwargs['json']['tools']])
+        self.assertEqual(len(data['actions']), 1)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.OPEN)          # nothing changed yet
+        resp = self.client.post(reverse('chatbot_confirm_action'), json.dumps({'token': data['actions'][0]['token']}),
+                                content_type='application/json').json()
+        self.assertTrue(resp['ok'], resp)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.status, S.SCREENING_HOLD)
+
+    def test_hiring_manager_is_read_only(self):
+        hm = _user('hm', HIRING_MANAGER)
+        self.client.force_login(hm)
+        with mock.patch('chatbot.engine.requests.post', return_value=_resp({'content': 'ok'})) as post:
+            engine.answer(engine.clean_history([{'role': 'user', 'content': 'hold ajay'}]), user=hm)
+        body = post.call_args.kwargs['json']
+        self.assertNotIn('propose_action', [t['function']['name'] for t in body['tools']])
+        self.assertIn('You are read-only', body['messages'][0]['content'])
+        resp = self.client.post(reverse('chatbot_confirm_action'), json.dumps({'token': 'x'}),
+                                content_type='application/json')
+        self.assertIn(resp.status_code, (302, 403))
+
+
+@override_settings(**AI)
+class TidyRemarksTests(TestCase):
+    def test_suggestion_and_changed_flag(self):
+        with mock.patch('chatbot.remarks.requests.post',
+                        return_value=_resp({'content': 'Candidate has good communication. Expected CTC is 6 LPA.'})) as post:
+            out = remarks.tidy('candidate have good communication um expected see tc is 6 lpa')
+        self.assertTrue(out['changed'])
+        self.assertIn('6 LPA', out['suggestion'])
+        system = post.call_args.kwargs['json']['messages'][0]['content']
+        self.assertIn('100 words', system)
+        self.assertIn('CTC', system)
+        with mock.patch('chatbot.remarks.requests.post', return_value=_resp({'content': 'Good fit for the role.'})):
+            self.assertFalse(remarks.tidy('Good fit for the role.')['changed'])
+
+    def test_short_text_skips_ai(self):
+        with mock.patch('chatbot.remarks.requests.post') as post:
+            self.assertEqual(remarks.tidy('ok'), {'suggestion': 'ok', 'changed': False})
+        post.assert_not_called()
+
+    def test_endpoint_open_to_interviewers_not_anonymous(self):
+        url = reverse('tidy_remarks')
+        resp = self.client.post(url, json.dumps({'text': 'a b c'}), content_type='application/json')
+        self.assertEqual(resp.status_code, 302)
+        self.client.force_login(_user('panel', INTERVIEWER))
+        with mock.patch('chatbot.remarks.requests.post', return_value=_resp({'content': 'A b c.'})):
+            resp = self.client.post(url, json.dumps({'text': 'a b c'}), content_type='application/json')
+        self.assertEqual(resp.json(), {'suggestion': 'A b c.', 'changed': True})
+
+    def test_ai_error_keeps_remarks(self):
+        with mock.patch('chatbot.remarks.requests.post', return_value=mock.Mock(status_code=500, text='boom')):
+            with self.assertRaises(remarks.RemarksError):
+                remarks.tidy('one two three four')
+
+
+class PageWiringTests(TestCase):
+    def test_remarks_boxes_and_script_on_candidate_page(self):
+        job = Job.objects.create(job_code='SA1', title='Sales Associate')
+        c = Candidate.objects.create(full_name='Ajay Anand', email='ajay@example.com', job=job)
+        self.client.force_login(_user('hr', HR_ADMIN))
+        page = self.client.get(reverse('candidate_timeline', args=[c.pk]))
+        self.assertContains(page, 'js/remark_assist.js')
+        self.assertContains(page, 'id="decisionRemarks" class="form-control" rows="4" data-remark-assist')
+        self.assertContains(page, 'id="askats-mic"')

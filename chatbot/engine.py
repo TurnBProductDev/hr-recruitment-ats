@@ -13,6 +13,7 @@ from django.utils import timezone
 from candidates.models import Candidate
 from prompts.company import COMPANY_CONTEXT
 
+from . import actions
 from .help import HELP_TEXT
 from .tools import TOOL_SPECS, run_tool
 
@@ -44,8 +45,7 @@ You answer three kinds of question:
 
 Rules:
 - Use only tool results and the guide. If something isn't in the data, say so plainly.
-- You are read-only: you cannot change statuses, send emails or edit anything. If asked, explain where in the
-  app the user can do it. You may draft text (an email, interview questions, a summary) for them to copy.
+{action_rules}
 - When several candidates share a name, list them and ask which one.
 - Link candidates and pages with the `url` values from tool results, as Markdown links, e.g.
   [Abhil S Raj](/hr/candidates/8374/). Never invent a URL.
@@ -54,6 +54,33 @@ Rules:
 {page_context}
 USER GUIDE
 {help_text}"""
+
+
+READ_ONLY_RULES = """- You are read-only: you cannot change statuses, send emails or edit anything. If asked, explain where in the
+  app the user can do it. You may draft text (an email, interview questions, a summary) for them to copy."""
+
+ACTION_RULES = """- You can suggest ONE change per candidate with propose_action: add_note, advance (to the next stage:
+  Qualified from CV Screening, Shortlisted from Tele Screening, Cleared from Round 1 / Round 2), hold, reject
+  (needs a Reject Reason code) or reopen (a Rejected candidate back to Open Applications). Nothing changes until
+  the user clicks Confirm on the card the chat shows - never say it is done; say "click Confirm to apply it".
+- Only suggest an action the user asked for. Find the candidate first (search_candidates); if several match,
+  ask which one. Remarks are required for every action except reject - if the user gave none, ask for them.
+  Write the remarks from the user's own words, in clear English, keeping every fact; don't invent reasons.
+- For reject, pick the Reject Reason that matches what the user said; if none fits, ask. You cannot hire,
+  blacklist, delete, schedule interviews or send emails - point the user to the candidate's page for those."""
+
+PROPOSE_ACTION_SPEC = {'type': 'function', 'function': {
+    'name': 'propose_action',
+    'description': 'Suggest one change to one candidate. It is NOT applied: the user sees a card and must click '
+                   'Confirm. Returns the card, or an error saying why the action is not possible.',
+    'parameters': {'type': 'object', 'required': ['action', 'candidate_id'], 'properties': {
+        'action': {'type': 'string', 'enum': list(actions.ACTIONS)},
+        'candidate_id': {'type': 'integer'},
+        'remarks': {'type': 'string', 'description': 'The remarks / note text (required except for reject).'},
+        'reject_reason': {'type': 'string', 'description': 'For reject: a Reject Reason code, e.g. '
+                          'COMMUNICATION, CTC_MISMATCH, TECHNICAL_GAP, ROLE_FIT, NOTICE_PERIOD, OTHER.'},
+        'reject_reason_other': {'type': 'string', 'description': 'For reject with OTHER: the reason.'},
+    }}}}
 
 
 def is_configured():
@@ -91,9 +118,9 @@ def clean_history(messages):
     return out
 
 
-def _call(messages):
+def _call(messages, tool_specs=TOOL_SPECS):
     timeout = int(getattr(settings, 'SCORE_CANDIDATES_TIMEOUT', 60))
-    payload = {'messages': messages, 'tools': TOOL_SPECS, 'tool_choice': 'auto',
+    payload = {'messages': messages, 'tools': tool_specs, 'tool_choice': 'auto',
                'temperature': 0.2, 'max_tokens': 1500}
     try:
         resp = requests.post(_endpoint_url(), json=payload, timeout=(10, timeout),
@@ -113,25 +140,52 @@ def _call(messages):
         raise AssistantError('The AI service returned an unexpected response.')
 
 
-def answer(history, candidate_id=None, user=None):
+def _propose(arguments_json, user, cards):
+    """Run the propose_action tool: check the action and, if allowed, add a
+    Confirm card for the browser. The AI only learns whether it worked."""
+    try:
+        args = json.loads(arguments_json or '{}')
+        proposal = actions.check(args if isinstance(args, dict) else {})
+    except actions.ActionError as exc:
+        return json.dumps({'error': str(exc)})
+    except ValueError:
+        return json.dumps({'error': 'Bad arguments.'})
+    if len(cards) >= 3:
+        return json.dumps({'error': 'Only a few actions can be suggested at a time - do the rest next.'})
+    card = actions.card(proposal)
+    card['token'] = actions.make_token(proposal, user)
+    cards.append(card)
+    return json.dumps({'shown_to_user': card['title'], 'details': card['rows'],
+                       'status': 'Waiting for the user to click Confirm - NOT done yet.'}, default=str)
+
+
+def answer(history, candidate_id=None, user=None, cards=None):
     """The assistant's Markdown reply to the latest user message in
-    `history` (already passed through clean_history)."""
+    `history` (already passed through clean_history). Action cards the
+    reply suggests (HR Admin / Recruiter only) are appended to `cards`."""
+    cards = [] if cards is None else cards
+    can_act = actions.can_act(user)
+    tool_specs = TOOL_SPECS + [PROPOSE_ACTION_SPEC] if can_act else TOOL_SPECS
     if not is_configured():
         raise AssistantError('The assistant is not configured (Azure OpenAI settings missing).')
     system = SYSTEM_PROMPT.format(
         company_context=COMPANY_CONTEXT, today=timezone.localdate().strftime('%A, %d %B %Y'),
-        page_context=_page_context(candidate_id), help_text=HELP_TEXT)
+        page_context=_page_context(candidate_id), help_text=HELP_TEXT,
+        action_rules=ACTION_RULES if can_act else READ_ONLY_RULES)
     messages = [{'role': 'system', 'content': system}] + history
     logger.info('Ask the ATS: %s asked %r', getattr(user, 'username', '?'), history[-1]['content'][:200])
 
     for _ in range(MAX_TOOL_ROUNDS):
-        msg = _call(messages)
+        msg = _call(messages, tool_specs)
         calls = msg.get('tool_calls') or []
         if not calls:
             return (msg.get('content') or '').strip() or "Sorry, I couldn't come up with an answer."
         messages.append({'role': 'assistant', 'content': msg.get('content'), 'tool_calls': calls})
         for call in calls:
             fn = call.get('function') or {}
-            messages.append({'role': 'tool', 'tool_call_id': call.get('id'),
-                             'content': run_tool(fn.get('name'), fn.get('arguments'))})
+            if fn.get('name') == 'propose_action' and can_act:
+                result = _propose(fn.get('arguments'), user, cards)
+            else:
+                result = run_tool(fn.get('name'), fn.get('arguments'))
+            messages.append({'role': 'tool', 'tool_call_id': call.get('id'), 'content': result})
     raise AssistantError('That needed too many lookups - try asking a narrower question.')
