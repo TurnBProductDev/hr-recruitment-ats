@@ -371,6 +371,11 @@ class FutureProspectsEducationTests(TestCase):
         self.assertContains(page, 'Clear Filters')
         page = self.client.get(url, {'edu': E.MASTERS})
         self.assertEqual([c.pk for c in page.context['candidates']], [self.msc.pk])
+        # The dropdown counts follow the search filter.
+        page = self.client.get(url, {'q': 'asha', 'edu': E.MASTERS})
+        self.assertEqual(list(page.context['candidates']), [])
+        options = {o['level']: o['n'] for o in page.context['education_options']}
+        self.assertEqual(options, {E.BTECH: 1, E.MASTERS: 0})
 
     def test_export_has_education(self, _read):
         import io

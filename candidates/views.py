@@ -1054,8 +1054,12 @@ class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListVie
         levels = self.education_levels()
         wanted = set(self.selected_education())
         rows = []
+        # The Education dropdown's counts: the list under the Suggested Role
+        # and search filters, before the Education filter itself.
+        self.education_counts = {}
         for c in qs.order_by('-held_at'):
             c.education_level = levels.get(c.pk, education_level.NOT_CAPTURED)
+            self.education_counts[c.education_level] = self.education_counts.get(c.education_level, 0) + 1
             if not wanted or c.education_level in wanted:
                 rows.append(c)
         return rows
@@ -1078,11 +1082,11 @@ class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListVie
         ctx['typed_role_options'] = sorted(set(
             self.base_queryset().exclude(suggested_role_text='').values_list('suggested_role_text', flat=True)))
         ctx['typed_role_prefix'] = TYPED_ROLE_PREFIX
-        level_counts = {}
-        for level in self.education_levels().values():
-            level_counts[level] = level_counts.get(level, 0) + 1
-        ctx['education_options'] = [{'level': level, 'n': level_counts[level]}
-                                    for level in education_level.LEVELS if level_counts.get(level)]
+        level_counts = getattr(self, 'education_counts', {})
+        # Levels picked earlier stay listed (with 0) so they can be unticked.
+        ctx['education_options'] = [{'level': level, 'n': level_counts.get(level, 0)}
+                                    for level in education_level.LEVELS
+                                    if level_counts.get(level) or level in self.selected_education()]
         ctx['selected_education'] = self.selected_education()
         ctx['total'] = self.base_queryset().count()
         ctx['querystring'] = _querystring_without_page(self.request)
