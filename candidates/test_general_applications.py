@@ -254,8 +254,14 @@ class RepositoryTests(TestCase):
         page = self.client.get(self.url, {**self.all_scopes, 'edu': E.BTECH})
         self.assertEqual([c.pk for c in page.context['candidates']], [self.btech.pk])
         self.assertEqual(page.context['tab_counts'], {S.OPEN: 1, S.SHORTLISTED: 1})
+        # The dropdown counts only the tab being looked at (Open), so each
+        # number matches the rows that option will show.
         options = {o['level']: o['n'] for o in page.context['education_options']}
-        self.assertEqual(options, {E.BTECH: 2, E.DEGREE_MBA: 1, E.DEGREE: 1})
+        self.assertEqual(options, {E.BTECH: 1, E.DEGREE_MBA: 1})
+        page = self.client.get(self.url, {**self.all_scopes, 'tab': 'round1', 'edu': E.BTECH})
+        self.assertEqual(list(page.context['candidates']), [])
+        options = {o['level']: o['n'] for o in page.context['education_options']}
+        self.assertEqual(options, {E.DEGREE: 1, E.BTECH: 0})   # a ticked level stays listed to untick
 
     def test_bulk_mapping_offered_on_open_and_qualified_tabs_only(self, _read):
         for tab, shown in (('open', True), ('shortlisted', True), ('round1', False), ('rejected', False)):
