@@ -977,8 +977,13 @@ class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         levels = self.education_levels()
         wanted = set(self.selected_education())
         rows = []
+        # The Education dropdown's counts: the list under the Applied Position
+        # and search filters, before the Education filter itself - so each
+        # number is how many rows that option will show.
+        self.education_counts = {}
         for c in qs.defer('cv_text').order_by('-created_at'):
             c.education_level = levels.get(c.pk, education_level.NOT_CAPTURED)
+            self.education_counts[c.education_level] = self.education_counts.get(c.education_level, 0) + 1
             if not wanted or c.education_level in wanted:
                 rows.append(c)
         return rows
@@ -992,11 +997,11 @@ class GeneralApplicationsListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         ctx['no_role_count'] = base.filter(Q(role_applied__isnull=True) | Q(role_applied='')).count()
         ctx['no_role_value'] = NO_ROLE
         ctx['selected_roles'] = self.selected_roles()
-        counts = {}
-        for level in self.education_levels().values():
-            counts[level] = counts.get(level, 0) + 1
-        ctx['education_options'] = [{'level': level, 'n': counts[level]}
-                                    for level in education_level.LEVELS if counts.get(level)]
+        counts = getattr(self, 'education_counts', {})
+        # Levels picked earlier stay listed (with 0) so they can be unticked.
+        ctx['education_options'] = [{'level': level, 'n': counts.get(level, 0)}
+                                    for level in education_level.LEVELS
+                                    if counts.get(level) or level in self.selected_education()]
         ctx['selected_education'] = self.selected_education()
         ctx['q'] = self.request.GET.get('q', '')
         ctx['total'] = base.count()

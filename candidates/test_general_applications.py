@@ -101,6 +101,9 @@ class GeneralApplicationsPageTests(TestCase):
     def test_education_and_position_filters_combine(self, _read):
         page = self.client.get(self.url, {'edu': [E.BTECH, E.DEGREE_MBA], 'role': 'Data Analyst'})
         self.assertEqual([c.pk for c in page.context['candidates']], [self.btech.pk])
+        # The dropdown counts follow the Applied Position filter.
+        options = {o['level']: o['n'] for o in page.context['education_options']}
+        self.assertEqual(options, {E.BTECH: 1, E.DEGREE_MBA: 0})
 
     def test_export_has_education_and_no_status(self, _read):
         import io
