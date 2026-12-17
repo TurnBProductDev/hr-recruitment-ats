@@ -317,7 +317,15 @@
     typing.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Looking that up…';
     list.appendChild(typing); list.scrollTop = list.scrollHeight;
     var turns = history.filter(function (m) { return !m.err; }).slice(-12)
-      .map(function (m) { return {role: m.role, content: m.content}; });
+      .map(function (m) {
+        // Earlier answers carry the queries behind them, so a follow-up
+        // ("the remaining 113") keeps the same filters.
+        var content = m.content;
+        if (m.queries && m.queries.length) {
+          content += '\n\n[Queries behind this answer]\n' + m.queries.map(function (q) { return q.sql; }).join('\n---\n');
+        }
+        return {role: m.role, content: content.slice(0, 3900)};
+      });
     fetch(panel.dataset.askUrl, {
       method: 'POST',
       headers: {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest',

@@ -200,6 +200,14 @@ HOW TO ANSWER ANALYSIS QUESTIONS
 - Match vacancies by job_code or by vacancy_title LIKE '%...%'; if several vacancies match, say which you used.
 - "Open vacancies" means vacancy_status = 'OPEN' AND vacancy_is_archived = 0.
 - If a query errors, read the error, fix the query and try again. Never invent numbers.
+- Follow-up questions keep the earlier filters: an earlier answer may end with "[Queries behind this answer]" -
+  start from that query. "The remaining / other N" means the rest of the group you just counted (e.g. applied
+  since 1 Oct for that vacancy AND telecalling_done_at IS NULL), not everyone.
+- Every question about the data needs a fresh query in this turn - never answer from memory and never list
+  what "could be" the reason. "What happened to them?" means: query their current_status (and, where useful,
+  whether a call was attempted, call_attempts, last_rejected_at / reject reason) and give the actual counts.
+- Check your numbers before answering: a breakdown must add up to the total it breaks down. If the user names
+  a number ("the remaining 113") and your breakdown doesn't total it, your filter is wrong - fix the query.
 - In the answer, state the filters and definitions you used in one short line (e.g. "Marketing Associate,
   applied since 1 Oct, telecalling = first connected call or Tele Screening decision")."""
 
