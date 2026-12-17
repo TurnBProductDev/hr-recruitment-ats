@@ -154,6 +154,26 @@ else:
         }
     }
 
+# Ask the ATS's run_sql tool (chatbot/sql_tool.py) runs the AI's queries as a
+# separate read-only login that can only SELECT from the ask_* views (see
+# chatbot/sql/create_reader.sql). Without ASKATS_DB_USER/ASKATS_DB_PASSWORD
+# on Azure SQL the tool is simply switched off. On SQLite (local dev, tests)
+# it uses the main database with PRAGMA query_only. It never creates a
+# database: TEST MIRROR points it at the default one.
+ASKATS_SQL_ALIAS = None
+if DB_ENGINE in ("mssql", "azure", "azuresql") and os.environ.get("ASKATS_DB_USER") \
+        and os.environ.get("ASKATS_DB_PASSWORD"):
+    DATABASES['askats_ro'] = {
+        **DATABASES['default'],
+        'USER': os.environ["ASKATS_DB_USER"],
+        'PASSWORD': os.environ["ASKATS_DB_PASSWORD"],
+        'OPTIONS': {**DATABASES['default']['OPTIONS'], 'query_timeout': 20},
+        'TEST': {'MIRROR': 'default'},
+    }
+    ASKATS_SQL_ALIAS = 'askats_ro'
+elif DB_ENGINE == "sqlite":
+    ASKATS_SQL_ALIAS = 'default'
+
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},

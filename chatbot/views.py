@@ -28,15 +28,17 @@ class AskView(GroupRequiredMixin, View):
         body = _json_body(request)
         if body is None:
             return JsonResponse({'error': 'Bad request.'}, status=400)
-        cards = []
+        cards, queries = [], []
         try:
             history = engine.clean_history(body.get('messages'))
             candidate_id = body.get('candidate_id')
             candidate_id = int(candidate_id) if str(candidate_id or '').isdigit() else None
-            reply = engine.answer(history, candidate_id=candidate_id, user=request.user, cards=cards)
+            reply = engine.answer(history, candidate_id=candidate_id, user=request.user, cards=cards,
+                                  queries=queries)
         except engine.AssistantError as exc:
             return JsonResponse({'reply': str(exc), 'error': True})
-        return JsonResponse({'reply': reply, 'actions': cards})
+        # Only the queries that ran, for the answer's "How I calculated this" box.
+        return JsonResponse({'reply': reply, 'actions': cards, 'queries': [q for q in queries if q['ok']]})
 
 
 class ConfirmActionView(GroupRequiredMixin, View):

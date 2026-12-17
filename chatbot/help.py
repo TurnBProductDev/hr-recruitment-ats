@@ -81,6 +81,15 @@ HOW DO I...
 - See today's activity: Home > Daily View (pick a date range).
 - Add a user or change roles: account menu > Users.
 
+ASKING ANALYSIS QUESTIONS
+- Ask the ATS can calculate and compare anything in the data - delays between stages, averages, trends,
+  comparisons between vacancies, sources or recruiters. It writes its own read-only query; "How I calculated
+  this" under the answer shows it. It can't change data this way.
+- Telecalling: a logged phone call is an attempt; "Unable to connect" and "Call back" are attempts only.
+  Telecalling is done at the first call with any other outcome, or when the Tele Screening decision is made
+  (Shortlisted to Round 1, Rejected or Hold) - so a candidate rejected after the call has completed
+  telecalling.
+
 VOICE AND AI HELP WITH REMARKS
 - Every remarks box (stage decisions, call logs, notes, Move to Future, bulk reasons, interview feedback) has a
   "Speak" button: click it, speak in English, click Stop. The words are added to the box. Works in Chrome, Edge

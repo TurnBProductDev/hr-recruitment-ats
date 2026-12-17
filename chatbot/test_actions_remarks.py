@@ -214,3 +214,79 @@ class PageWiringTests(TestCase):
         self.assertContains(page, 'js/remark_assist.js')
         self.assertContains(page, 'id="decisionRemarks" class="form-control" rows="4" data-remark-assist')
         self.assertContains(page, 'id="askats-mic"')
+
+
+class SqlToolTests(TestCase):
+    """run_sql: read-only checks and the ask_* views (SQLite in tests)."""
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from candidates.models import CandidateStatusHistory
+        job = Job.objects.create(job_code='MA1', title='Marketing Associate')
+        now = timezone.now()
+        self.a = Candidate.objects.create(full_name='Anu', email='anu@example.com', job=job, status=S.ROUND1)
+        self.b = Candidate.objects.create(full_name='Bala', email='bala@example.com', job=job, status=S.REJECTED)
+        Candidate.objects.filter(pk__in=[self.a.pk, self.b.pk]).update(created_at=now - timedelta(days=10))
+        # Anu: unable to connect (attempt) on day 2, attended on day 4.
+        CommunicationLog.objects.create(candidate=self.a, channel='PHONE', outcome='UNABLE',
+                                        logged_at=now - timedelta(days=8))
+        CommunicationLog.objects.create(candidate=self.a, channel='PHONE', outcome='ATTENDED',
+                                        logged_at=now - timedelta(days=6))
+        # Bala: no call logged, rejected at Tele Screening on day 3 - still counts as telecalling done.
+        h = CandidateStatusHistory.objects.create(candidate=self.b, old_status=S.SHORTLISTED,
+                                                  new_status=S.REJECTED, reject_reason='CTC_MISMATCH')
+        CandidateStatusHistory.objects.filter(pk=h.pk).update(changed_at=now - timedelta(days=7))
+
+    def run_sql(self, sql):
+        from . import sql_tool
+        return json.loads(sql_tool.run(sql))
+
+    def test_milestones_telecalling_rule(self):
+        out = self.run_sql('SELECT c.full_name, m.call_attempts, '
+                           'julianday(m.telecalling_done_at) - julianday(m.applied_at) AS days '
+                           'FROM ask_candidate_milestones m JOIN ask_candidates c ON c.candidate_id = m.candidate_id '
+                           'ORDER BY c.full_name')
+        self.assertNotIn('error', out, out)
+        rows = {r[0]: r for r in out['rows']}
+        self.assertEqual(rows['Anu'][1], 2)
+        self.assertAlmostEqual(rows['Anu'][2], 4, places=2)       # the attended call, not the attempt
+        self.assertAlmostEqual(rows['Bala'][2], 3, places=2)      # the Tele Screening rejection
+
+    def test_read_only_checks(self):
+        for bad in ('DELETE FROM ask_candidates', 'SELECT 1; DROP TABLE x', 'SELECT * FROM candidates_candidate',
+                    'UPDATE ask_candidates SET status = 1', 'SELECT 1 -- hi', 'PRAGMA query_only = OFF',
+                    'SELECT * INTO x FROM ask_candidates'):
+            with self.subTest(sql=bad):
+                self.assertIn('error', self.run_sql(bad))
+        # LIKE with % and GROUP BY in one query returns the right rows.
+        out = self.run_sql("SELECT vacancy_title, COUNT(*) FROM ask_candidates "
+                           "WHERE vacancy_title LIKE '%Marketing%' GROUP BY vacancy_title")
+        self.assertEqual(out['rows'], [['Marketing Associate', 2]])
+        # Words inside quotes are fine.
+        self.assertNotIn('error', self.run_sql("SELECT COUNT(*) FROM ask_notes WHERE text LIKE '%update%'"))
+        # Data is unchanged and the connection is writable again for the app.
+        self.assertEqual(Candidate.objects.count(), 2)
+        Note.objects.create(candidate=self.a, text='still writable')
+
+    def test_sql_error_comes_back_for_the_ai(self):
+        self.assertIn('error', self.run_sql('SELECT no_such_column FROM ask_candidates'))
+
+    @override_settings(**AI)
+    def test_engine_runs_sql_and_returns_the_query(self):
+        hr = _user('hr', HR_ADMIN)
+        call = _resp({'content': None, 'tool_calls': [{'id': 's1', 'type': 'function', 'function': {
+            'name': 'run_sql', 'arguments': json.dumps({'query': 'SELECT COUNT(*) AS n FROM ask_candidates',
+                                                        'purpose': 'Count applications'})}}]})
+        final = _resp({'content': 'There are 2.'})
+        self.client.force_login(hr)
+        with mock.patch('chatbot.engine.requests.post', side_effect=[call, final]) as post:
+            data = self.client.post(reverse('chatbot_ask'), json.dumps(
+                {'messages': [{'role': 'user', 'content': 'how many applications?'}]}),
+                content_type='application/json').json()
+        self.assertEqual(data['queries'], [{'purpose': 'Count applications',
+                                            'sql': 'SELECT COUNT(*) AS n FROM ask_candidates', 'ok': True}])
+        system = post.call_args_list[0].kwargs['json']['messages'][0]['content']
+        self.assertIn('ask_candidate_milestones', system)
+        self.assertIn('telecalling_done_at', system)
+        tool_result = json.loads(post.call_args_list[1].kwargs['json']['messages'][-1]['content'])
+        self.assertEqual(tool_result['rows'], [[2]])

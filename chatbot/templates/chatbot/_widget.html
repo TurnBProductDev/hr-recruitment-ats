@@ -86,6 +86,12 @@
 .askats-card .res { font-size: .76rem; margin-top: 6px; }
 .askats-card .res.good { color: #0e8c74; } .askats-card .res.bad { color: #dc3545; }
 @media (prefers-reduced-motion: reduce) { .askats-form .askats-mic.on { animation: none; } }
+.askats-sql { align-self: flex-start; max-width: 92%; font-size: .72rem; color: var(--text-muted); margin-top: -4px; }
+.askats-sql summary { cursor: pointer; }
+.askats-sql .q { margin-top: 4px; }
+.askats-sql .p { font-style: italic; }
+.askats-sql pre { white-space: pre-wrap; word-break: break-word; background: var(--bg-hover); border: 1px solid var(--border-color);
+  border-radius: 8px; padding: 6px 8px; margin: 2px 0 0; font-size: .7rem; color: var(--text-primary); }
 .askats-foot { font-size: .64rem; color: var(--text-muted); text-align: center; padding: 0 10px 8px; }
 </style>
 
@@ -225,6 +231,23 @@
     list.scrollTop = list.scrollHeight;
   }
 
+  // "How I calculated this": the read-only queries behind an answer.
+  function sqlBox(queries) {
+    if (!queries || !queries.length) return;
+    var d = document.createElement('details'); d.className = 'askats-sql';
+    var s = document.createElement('summary');
+    s.textContent = 'How I calculated this (' + queries.length + ' quer' + (queries.length === 1 ? 'y' : 'ies') + ')';
+    d.appendChild(s);
+    queries.forEach(function (q) {
+      var box = document.createElement('div'); box.className = 'q';
+      if (q.purpose) { var p = document.createElement('div'); p.className = 'p'; p.textContent = q.purpose; box.appendChild(p); }
+      var pre = document.createElement('pre'); pre.textContent = q.sql; box.appendChild(pre);
+      d.appendChild(box);
+    });
+    list.appendChild(d);
+    list.scrollTop = list.scrollHeight;
+  }
+
   function welcome() {
     var w = document.createElement('div');
     w.className = 'askats-welcome';
@@ -251,6 +274,7 @@
     if (!history.length) { welcome(); return; }
     history.forEach(function (m, i) {
       bubble(m.role, m.content, m.err);
+      sqlBox(m.queries);
       (m.actions || []).forEach(function (a, j) { actionCard(a, i, j); });
     });
   }
@@ -301,14 +325,17 @@
       body: JSON.stringify({messages: turns, candidate_id: candId || null})
     })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (data) { return {text: data.reply || 'No answer.', err: !!data.error, actions: data.actions || []}; })
+      .then(function (data) { return {text: data.reply || 'No answer.', err: !!data.error, actions: data.actions || [],
+                                      queries: data.queries || []}; })
       .catch(function () { return {text: 'Sorry - I could not reach the server. Please try again.', err: true}; })
       .then(function (res) {
         typing.remove();
         var entry = {role: 'assistant', content: res.text, err: res.err};
         if (res.actions && res.actions.length) entry.actions = res.actions;
+        if (res.queries && res.queries.length) entry.queries = res.queries;
         history.push(entry); save(history);
         bubble('assistant', res.text, res.err);
+        sqlBox(entry.queries);
         (entry.actions || []).forEach(function (a, j) { actionCard(a, history.length - 1, j); });
         if (state !== 'open') mini.classList.add('unread');
         busy = false; send.disabled = false; input.focus();
