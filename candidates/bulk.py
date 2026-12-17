@@ -144,8 +144,10 @@ def process_item(item, batch=None):
         candidate.refresh_from_db()
 
         item.candidate = candidate
+        # default=str: dob is a date - without it json.dumps raised *after*
+        # the candidate was created, marking a good CV as failed.
         item.parsed_json = json.dumps(
-            {k: v for k, v in fields.items() if k != 'experience'})[:8000]
+            {k: v for k, v in fields.items() if k != 'experience'}, default=str)[:8000]
         item.warning = ' · '.join(warnings)[:255] or None
         item.error_message = None
         item.status = STATUS.SUCCESS

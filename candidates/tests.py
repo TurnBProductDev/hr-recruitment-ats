@@ -476,6 +476,21 @@ class BulkProcessingTests(TestCase):
         self.assertTrue(EmailRegistry.objects.filter(email='asha.menon@example.com').exists())
         self.assertTrue(candidate.resume_blob_url)
 
+    def test_cv_with_date_of_birth_is_a_success(self):
+        # dob comes back as a date; saving the parsed fields used to fail
+        # with "Object of type date is not JSON serializable" after the
+        # candidate had already been created.
+        profile = {**PROFILE, 'dob': datetime.date(2000, 3, 26)}
+        with mock.patch('candidates.bulk.cv_extraction.extract_profile', return_value=profile), \
+             self._mock_sharepoint():
+            bulk.process_item(self.item)
+
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.status, BulkUploadItem.Status.SUCCESS)
+        self.assertIsNone(self.item.error_message)
+        self.assertEqual(self.item.candidate.dob, datetime.date(2000, 3, 26))
+        self.assertIn('2000-03-26', self.item.parsed_json)
+
     def test_experience_entries_become_candidateexperience_rows(self):
         profile = {**PROFILE, 'experience': [
             {'company_name': 'Acme Corp', 'designation': 'Analyst',
@@ -1132,6 +1147,18 @@ class BulkUploadViewTests(TestCase):
         self.assertEqual(item.status, BulkUploadItem.Status.PENDING)
         self.assertIsNone(item.error_message)
         start.assert_called_once()
+
+    def test_retry_skips_failed_items_that_already_made_a_candidate(self):
+        batch = BulkUploadBatch.objects.create(job=self.job, source='Naukri')
+        made = Candidate.objects.create(full_name='Hitha Joshi', email='h@example.com')
+        item = BulkUploadItem.objects.create(
+            batch=batch, filename='a.pdf', cv_file=SimpleUploadedFile('a.pdf', b'x'),
+            status=BulkUploadItem.Status.ERROR, error_message='boom', candidate=made)
+        with mock.patch('candidates.views.bulk.start_batch') as start:
+            self.client.post(reverse('candidate_bulk_retry', args=[batch.pk]))
+        item.refresh_from_db()
+        self.assertEqual(item.status, BulkUploadItem.Status.ERROR)
+        start.assert_not_called()
 
 
 class HoldNamingTests(TestCase):

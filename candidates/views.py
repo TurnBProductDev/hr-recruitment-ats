@@ -2654,7 +2654,10 @@ class BulkUploadRetryView(GroupRequiredMixin, View):
 
     def post(self, request, pk):
         batch = get_object_or_404(BulkUploadBatch, pk=pk)
-        requeued = batch.items.filter(status=BulkUploadItem.Status.ERROR).update(
+        # An item that already made its candidate (it failed after the
+        # candidate was saved) is not re-read: that would add a second copy.
+        requeued = batch.items.filter(
+            status=BulkUploadItem.Status.ERROR, candidate__isnull=True).update(
             status=BulkUploadItem.Status.PENDING, error_message=None)
         if requeued:
             bulk.start_batch(batch)
