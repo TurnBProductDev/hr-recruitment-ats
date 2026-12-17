@@ -251,6 +251,13 @@ class SqlToolTests(TestCase):
         self.assertEqual(rows['Anu'][1], 2)
         self.assertAlmostEqual(rows['Anu'][2], 4, places=2)       # the attended call, not the attempt
         self.assertAlmostEqual(rows['Bala'][2], 3, places=2)      # the Tele Screening rejection
+        # The ready-made delay columns (migration 0002) give the same answer.
+        out = self.run_sql("SELECT c.full_name, m.days_to_telecalling_done, m.vacancy_title, m.vacancy_status "
+                           "FROM ask_candidate_milestones m JOIN ask_candidates c ON c.candidate_id = m.candidate_id "
+                           "ORDER BY full_name")
+        self.assertNotIn('error', out, out)
+        self.assertEqual([(r[0], round(r[1]), r[2], r[3]) for r in out['rows']],
+                         [('Anu', 4, 'Marketing Associate', 'OPEN'), ('Bala', 3, 'Marketing Associate', 'OPEN')])
 
     def test_read_only_checks(self):
         for bad in ('DELETE FROM ask_candidates', 'SELECT 1; DROP TABLE x', 'SELECT * FROM candidates_candidate',

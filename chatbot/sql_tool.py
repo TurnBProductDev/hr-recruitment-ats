@@ -142,13 +142,19 @@ SCHEMA_GUIDE = """DATA YOU CAN QUERY with run_sql ({dialect}). Only these views 
 - ask_candidates: one row per application. candidate_id, candidate_code, full_name, email, phone,
   current_location, qualification, institution, last_role, last_company, total_experience_years, skills,
   notice_period, current_salary, expected_salary (free text), status, hold_from_status, hold_kind, source,
-  role_applied, vacancy_id, job_code, vacancy_title, vacancy_status, is_general_application (1/0), cv_score
+  role_applied (free text the candidate typed - NOT the vacancy; filter vacancies by vacancy_title or job_code),
+  vacancy_id, job_code, vacancy_title, vacancy_status, is_general_application (1/0), cv_score
   (0-100, NULL = not scored), cv_scored_at, is_duplicate, suggested_vacancy_id, suggested_role_text,
   applied_at (= resume received), updated_at. The same person can have several applications (same email).
-- ask_candidate_milestones: one row per candidate_id with key dates: applied_at, cv_screened_at (first
-  decision out of Open), qualified_at, first_call_attempt_at, call_attempts, first_call_connected_at,
-  tele_decision_at, telecalling_done_at, round1_at, round2_at, final_decision_at, hired_at,
-  last_rejected_at, first_hold_at. NULL = it hasn't happened.
+- ask_candidate_milestones: one row per candidate_id - USE THIS FOR ANY DELAY / TIME-BETWEEN QUESTION. Has
+  vacancy_id, job_code, vacancy_title, vacancy_status (OPEN/CLOSED), vacancy_is_archived, is_general_application,
+  current_status, source, and key dates:
+  applied_at, cv_screened_at (first decision out of Open), qualified_at, first_call_attempt_at, call_attempts,
+  first_call_connected_at, tele_decision_at, telecalling_done_at, round1_at, round2_at, final_decision_at,
+  hired_at, last_rejected_at, first_hold_at. Ready-made delays in days (decimal): days_to_cv_screening,
+  days_to_qualified, days_to_first_call_attempt, days_to_telecalling_done (= resume received to
+  telecalling), days_qualified_to_telecalling_done, days_telecalling_done_to_round1, days_round1_to_round2,
+  days_round2_to_final_decision, days_to_hired, days_to_rejected. NULL = it hasn't happened (yet).
 - ask_status_changes: every status change. change_id, candidate_id, changed_at, old_status, new_status,
   performed_by (name), changed_by_user_id, remarks, reject_reason, reject_reason_other, hold_kind, is_undone
   (1 = reverted - exclude with is_undone = 0).
@@ -188,9 +194,11 @@ MEANINGS
 HOW TO ANSWER ANALYSIS QUESTIONS
 - Use run_sql for any count, average, delay, comparison, trend or cross-check - do the maths in SQL. Prefer
   one query that aggregates (GROUP BY, COUNT, AVG, MIN, MAX) over fetching many rows.
-- Delays: {delay_hint} Give the count of candidates included, the average and the median, and say how many
-  were left out because the event hasn't happened yet.
+- Delays: use the days_* columns of ask_candidate_milestones - no date maths needed. Give the count of
+  candidates included, the average and the median, and say how many were left out because the event hasn't
+  happened yet. {delay_hint}
 - Match vacancies by job_code or by vacancy_title LIKE '%...%'; if several vacancies match, say which you used.
+- "Open vacancies" means vacancy_status = 'OPEN' AND vacancy_is_archived = 0.
 - If a query errors, read the error, fix the query and try again. Never invent numbers.
 - In the answer, state the filters and definitions you used in one short line (e.g. "Marketing Associate,
   applied since 1 Oct, telecalling = first connected call or Tele Screening decision")."""
@@ -198,8 +206,15 @@ HOW TO ANSWER ANALYSIS QUESTIONS
 DELAY_HINTS = {
     'SQLite': 'days = julianday(later) - julianday(earlier). For a median, order the values and pick the '
               'middle one(s) with LIMIT/OFFSET in a second query.',
-    'T-SQL': 'days = DATEDIFF(minute, earlier, later) / 1440.0. Median: PERCENTILE_CONT(0.5) WITHIN GROUP '
-             '(ORDER BY x) OVER () in a subquery, then MAX() of it. Use TOP n, not LIMIT.',
+    'T-SQL': """Use TOP n, not LIMIT. Other gaps: DATEDIFF(minute, earlier, later) / 1440.0.
+  Median in T-SQL needs exactly this shape (PERCENTILE_CONT only works with OVER, inside a subquery):
+  SELECT COUNT(*) AS candidates, AVG(days_to_telecalling_done) AS avg_days, MAX(med) AS median_days
+  FROM (SELECT days_to_telecalling_done,
+               PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY days_to_telecalling_done) OVER () AS med
+        FROM ask_candidate_milestones
+        WHERE vacancy_title LIKE '%Marketing Associate%' AND is_general_application = 0
+          AND applied_at >= '2026-09-30T18:30:00' AND days_to_telecalling_done IS NOT NULL) x
+  For a median per group, add PARTITION BY the group inside OVER () and GROUP BY it outside.""",
 }
 
 

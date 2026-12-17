@@ -119,9 +119,9 @@ def clean_history(messages):
     return out
 
 
-def _call(messages, tool_specs=TOOL_SPECS):
+def _call(messages, tool_specs=TOOL_SPECS, tool_choice='auto'):
     timeout = int(getattr(settings, 'SCORE_CANDIDATES_TIMEOUT', 60))
-    payload = {'messages': messages, 'tools': tool_specs, 'tool_choice': 'auto',
+    payload = {'messages': messages, 'tools': tool_specs, 'tool_choice': tool_choice,
                'temperature': 0.2, 'max_tokens': 1500}
     try:
         resp = requests.post(_endpoint_url(), json=payload, timeout=(10, timeout),
@@ -196,7 +196,15 @@ def answer(history, candidate_id=None, user=None, cards=None, queries=None):
     messages = [{'role': 'system', 'content': system}] + history
     logger.info('Ask the ATS: %s asked %r', getattr(user, 'username', '?'), history[-1]['content'][:200])
 
-    for _ in range(MAX_TOOL_ROUNDS):
+    for round_no in range(MAX_TOOL_ROUNDS + 1):
+        if round_no == MAX_TOOL_ROUNDS:
+            # Out of lookups: answer from what was found, without more tools,
+            # rather than leaving the user with nothing.
+            messages.append({'role': 'system', 'content': 'No more lookups are possible. Answer now from the '
+                             'results you already have. If you could not work something out, say so plainly and '
+                             'say what you tried - never guess a number.'})
+            msg = _call(messages, tool_specs, tool_choice='none')
+            return (msg.get('content') or '').strip() or "Sorry, I couldn't work that out - try a narrower question."
         msg = _call(messages, tool_specs)
         calls = msg.get('tool_calls') or []
         if not calls:
@@ -211,4 +219,4 @@ def answer(history, candidate_id=None, user=None, cards=None, queries=None):
             else:
                 result = run_tool(fn.get('name'), fn.get('arguments'))
             messages.append({'role': 'tool', 'tool_call_id': call.get('id'), 'content': result})
-    raise AssistantError('That needed too many lookups - try asking a narrower question.')
+    raise AssistantError('That needed too many lookups - try asking a narrower question.')  # pragma: no cover
