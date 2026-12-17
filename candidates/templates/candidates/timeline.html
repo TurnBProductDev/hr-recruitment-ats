@@ -872,7 +872,7 @@ html { scroll-behavior: smooth; }
           <div class="stage-action-row justify-content-center final-status-actions">
             <button type="submit" formaction="{% url candidate.resume_action.url_name candidate.pk %}" class="stage-action-btn stage-tone-advance" data-decision="remarks">{{ candidate.resume_action.label }}</button>
             <button type="submit" formaction="{% url 'candidate_reject' candidate.pk %}" class="stage-action-btn stage-tone-reject" data-decision="reject">Reject</button>
-            {% if candidate.hold_from_status != 'OPEN' %}
+            {% if candidate.hold_kind != 'FUTURE' %}
             <button type="button" class="stage-action-btn stage-tone-hold" data-bs-toggle="modal" data-bs-target="#moveToFutureModal">Move to Future</button>
             {% endif %}
           </div>

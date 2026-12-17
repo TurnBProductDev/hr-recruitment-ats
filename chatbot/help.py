@@ -13,8 +13,9 @@ NAVIGATION (top bar)
 - Candidates > Repository: every candidate, with search and filters (status, vacancy, score). Click a name to
   open their profile.
 - Candidates > General Applications: applicants not mapped to a specific vacancy ("General Application").
-- Candidates > Future Prospects: candidates put on Hold before they were ever screened - a pool to revisit for
-  future openings. They are left out of the dashboard numbers.
+- Candidates > Future Prospects: candidates shelved for future openings - moved there with "Move to Future", or
+  when their vacancy was closed. They are left out of the dashboard numbers. A plain Hold at CV screening is
+  not a Future Prospect: it is on the Repository's Hold tab.
 - Vacancies: create and manage jobs (title, job code, location, description, requirements, must-have
   requirements, number of openings, JD file, open/closed, archive). The careers site lists open vacancies.
 - Interviews: interviews awaiting a result (upcoming and overdue), with Update Status, Reschedule and Review &
@@ -37,8 +38,8 @@ CANDIDATE PIPELINE (statuses, in order)
 - Final Selection: cleared Round 2; awaiting the hire decision.
 - Hired.
 - Rejected / Blacklisted: out of the process (Blacklisted also blocks future applications: any later application from that email, for any vacancy and with no time limit, is auto-rejected with reason "Blacklisted Earlier" and can't be reopened - even if the blacklisted record is deleted. Undoing the original blacklisting lifts it).
-- Hold: paused at whatever stage they were at; resuming continues from the next stage. A Hold taken before
-  screening makes them a Future Prospect.
+- Hold: paused at whatever stage they were at (a Hold at CV screening is a "Screening Hold"); resuming
+  continues from the next stage. All holds are on the Repository's Hold tab, except Future Prospects.
 
 CANDIDATE PROFILE PAGE (open a candidate from the Repository)
 - Candidate Details: contact info, qualification, experience, CV link.
@@ -123,6 +124,7 @@ WHAT IS...
   the tooltip header the total actions, and its rows count each candidate once under their latest action.
 - Screening Pending: candidates still Open (no screening decision yet).
 - Decision Pending: an interview marked Done with no result recorded.
-- Future Prospect: held before screening - kept for future openings, not counted as an active application.
+- Future Prospect: shelved for future openings (Move to Future, or the vacancy was closed) - not counted as an
+  active application.
 - General Application: an applicant who didn't apply for a specific open vacancy.
 """

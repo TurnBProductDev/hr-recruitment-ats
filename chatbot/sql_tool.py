@@ -175,8 +175,9 @@ SCHEMA_GUIDE = """DATA YOU CAN QUERY with run_sql ({dialect}). Only these views 
 MEANINGS
 - Status codes: OPEN = Open Applications / CV Screening pending; SHORTLISTED = Qualified (at Tele Screening);
   ROUND1 = Round 1; INTERVIEW = Round 2; FINAL_SELECTION = Final Decision; HIRED; REJECTED; BLACKLISTED;
-  SCREENING_HOLD = Hold, where hold_from_status is the stage it was held at (hold_from_status = 'OPEN' means
-  a Future Prospect, held before screening).
+  SCREENING_HOLD = Hold, where hold_from_status is the stage it was held at (hold_from_status = 'OPEN' is a
+  Screening Hold, at CV screening). hold_kind = 'FUTURE' means a Future Prospect: shelved for future openings
+  (Move to Future Prospects, or the vacancy was closed) and counted as Rejected; every other hold is active.
 - Pipeline: Open -> (Qualified) -> Tele Screening call -> (Shortlisted) Round 1 -> (Cleared) Round 2 ->
   (Cleared) Final Decision -> Hired. Reject / Hold can happen at any stage.
 - Telecalling: a phone call log is an ATTEMPT. Outcomes UNABLE (unable to connect) and CALLBACK are only

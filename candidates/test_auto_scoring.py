@@ -112,7 +112,7 @@ class ScoreButtonScopeTests(TestCase):
         self.later_hold = mk(S.SCREENING_HOLD, hold_from_status=S.ROUND1)
         for status in (S.REJECTED, S.BLACKLISTED, S.HIRED):
             mk(status)
-        mk(S.SCREENING_HOLD, hold_from_status=S.OPEN)  # screened out
+        mk(S.SCREENING_HOLD, hold_from_status=S.OPEN, hold_kind='FUTURE')  # Future Prospect
 
     def test_pending_count_and_progress_cover_only_live_candidates(self):
         self.assertEqual(scoring.pending_count(self.job.pk), 3)

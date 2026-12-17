@@ -39,7 +39,8 @@ class StatusBucketTests(TestCase):
         # alone, so cover it explicitly too.
         Candidate.objects.create(
             full_name='InitialHold', email='initial-hold@example.com', job=job,
-            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN)
+            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN,
+            hold_kind=Candidate.HoldKind.FUTURE)
 
         counts = _summary_counts_qs(Candidate.objects.filter(job=job))
         self.assertEqual(counts['open'] + counts['shortlisted'] + counts['rejected'] + counts['hired'],
@@ -56,7 +57,8 @@ class InitialHoldBucketTests(TestCase):
         job = Job.objects.create(title='Analyst')
         Candidate.objects.create(
             full_name='Held Early', email='held-early@example.com', job=job,
-            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN)
+            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN,
+            hold_kind=Candidate.HoldKind.FUTURE)
         counts = _summary_counts_qs(Candidate.objects.filter(job=job))
         self.assertEqual(counts['rejected'], 1)
         self.assertEqual(counts['open'], 0)
@@ -171,7 +173,8 @@ class GeneralApplicationAndFutureProspectsExcludedTests(TestCase):
         Candidate.objects.create(full_name='Unmapped', email='unmapped@example.com', job=self.general)
         Candidate.objects.create(
             full_name='Future Prospect', email='prospect@example.com', job=self.job,
-            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN)
+            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN,
+            hold_kind=Candidate.HoldKind.FUTURE)
 
     def _get(self):
         return self.client.get(f"{reverse('hr_dashboard')}?scoped=1")  # scope off - see every vacancy
@@ -272,7 +275,8 @@ class OverviewFunnelTests(TestCase):
         queryset, which excludes dashboard.views.INITIAL_HOLD outright."""
         Candidate.objects.create(
             full_name='Held Early', email='held-early@example.com', job=self.job,
-            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN)
+            status=Candidate.Status.SCREENING_HOLD, hold_from_status=Candidate.Status.OPEN,
+            hold_kind=Candidate.HoldKind.FUTURE)
         response = self._get()
         cv_screening = response.context['funnel'][0]
         label, count, flow, cat = cv_screening['drops'][0]
@@ -323,19 +327,27 @@ class DailyViewScreenedColumnTests(TestCase):
         [screened] = [c for c in daily_view.compute((self.today, self.today), None) if c['key'] == 'screened']
         self.assertEqual(screened['value'], 1)
 
-    def test_screening_hold_is_labelled_rejected_in_the_breakdown(self):
+    def test_screening_hold_is_labelled_held_in_the_breakdown(self):
         self._held_candidate('Held Early')
         [screened] = [c for c in daily_view.compute((self.today, self.today), None) if c['key'] == 'screened']
         breakdown = {b['label']: b['value'] for b in screened['breakdown']}
+        self.assertEqual(breakdown.get('Held at Screening'), 1)
+        self.assertFalse(breakdown.get('Rejected at Screening'))
+
+    def test_future_prospect_is_labelled_rejected_in_the_breakdown(self):
+        services.move_to_future_prospects(self._held_candidate('Shelved'))
+        [screened] = [c for c in daily_view.compute((self.today, self.today), None) if c['key'] == 'screened']
+        breakdown = {b['label']: b['value'] for b in screened['breakdown']}
+        self.assertEqual(screened['value'], 1)
         self.assertEqual(breakdown.get('Rejected at Screening'), 1)
-        self.assertNotIn('Hold', breakdown)
+        self.assertFalse(breakdown.get('Held at Screening'))
 
     def test_events_drilldown_includes_the_held_candidate(self):
         c = self._held_candidate('Held Early')
         rows = daily_view.events('screened', (self.today, self.today), None)
         matches = [r for r in rows if r['candidate'].pk == c.pk]
         self.assertEqual(len(matches), 1)
-        self.assertEqual(matches[0]['action'], 'Rejected at Screening')
+        self.assertEqual(matches[0]['action'], 'Held at Screening')
 
 
 class DailyViewCallsColumnTests(TestCase):

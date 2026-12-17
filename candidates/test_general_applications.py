@@ -360,7 +360,7 @@ class FutureProspectsEducationTests(TestCase):
         self.client.force_login(get_user_model().objects.create_superuser('hr', 'hr@example.com', 'pw'))
         mk = lambda name, q: Candidate.objects.create(  # noqa: E731
             full_name=name, email=f'{name}@example.com', job=job, qualification=q,
-            status=S.SCREENING_HOLD, hold_from_status=S.OPEN)
+            status=S.SCREENING_HOLD, hold_from_status=S.OPEN, hold_kind='FUTURE')
         self.btech = mk('asha', 'B.Tech - VIT')
         self.msc = mk('binu', 'MSc Statistics')
 

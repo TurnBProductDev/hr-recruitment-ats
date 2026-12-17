@@ -17,7 +17,7 @@ from django.utils.dateparse import parse_date
 
 from candidates import cv_text
 from candidates.flows import flow_count
-from candidates.models import Candidate
+from candidates.models import FUTURE_PROSPECT, Candidate
 from candidates.templatetags.candidates_extras import score_band
 from interviews import kpis as iv_kpis
 
@@ -177,8 +177,7 @@ def count_candidates(args):
 
 
 def pipeline_summary(args):
-    base = Candidate.objects.exclude(job__title__iexact=GENERAL_APPLICATION).exclude(
-        status=S.SCREENING_HOLD, hold_from_status=S.OPEN)
+    base = Candidate.objects.exclude(job__title__iexact=GENERAL_APPLICATION).exclude(FUTURE_PROSPECT)
     job = _job(args.get('job_code'))
     if args.get('job_code') and not job:
         return {'error': f"No vacancy matching {args['job_code']!r}."}

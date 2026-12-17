@@ -130,9 +130,8 @@ def move_to_future_prospects(candidate, user=None, remarks=None, performed_by=No
                              suggested_role_text=''):
     """Re-tag a hold taken at any stage as a screening-stage hold, so it's
     tracked on the Future Prospects page and counted as Rejected (see
-    dashboard.views.INITIAL_HOLD / candidates.flows.screened_out) the exact
-    same way a hold taken before screening already is - without inventing a
-    second, parallel "not pursuing this candidate" mechanism. Status itself
+    candidates.models.FUTURE_PROSPECT) - marked by hold_kind FUTURE. A plain
+    Hold at CV screening is not a Future Prospect; it stays on the Hold tab. Status itself
     doesn't change (still Hold); only which stage it's attributed to does.
     A no-op if the candidate isn't currently on hold.
 
@@ -144,7 +143,7 @@ def move_to_future_prospects(candidate, user=None, remarks=None, performed_by=No
     if candidate.status != STATUS.SCREENING_HOLD:
         return candidate
     candidate.hold_from_status = STATUS.OPEN
-    candidate.hold_kind = None
+    candidate.hold_kind = Candidate.HoldKind.FUTURE
     candidate.suggested_role = suggested_role
     candidate.suggested_role_text = '' if suggested_role else (suggested_role_text or '').strip()[:255]
     candidate.save(update_fields=['hold_from_status', 'hold_kind', 'suggested_role', 'suggested_role_text',
@@ -152,7 +151,7 @@ def move_to_future_prospects(candidate, user=None, remarks=None, performed_by=No
     CandidateStatusHistory.objects.create(
         candidate=candidate, old_status=STATUS.SCREENING_HOLD, new_status=STATUS.SCREENING_HOLD,
         changed_by=user, performed_by=performed_by,
-        remarks=remarks or 'Moved to Future Prospects.',
+        remarks=remarks or 'Moved to Future Prospects.', hold_kind=Candidate.HoldKind.FUTURE,
     )
     return candidate
 

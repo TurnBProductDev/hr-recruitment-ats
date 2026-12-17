@@ -1578,12 +1578,35 @@ class RepositoryStatusFilterTests(TestCase):
         self.assertContains(response, 'Held at round 1')
         self.assertNotContains(response, 'Held at screening')
 
-    def test_hold_tab_excludes_candidates_held_before_screening(self):
+    def test_hold_tab_lists_screening_holds_but_not_future_prospects(self):
         self._candidate('Held at round 1', Candidate.Status.ROUND1, held=True)
         self._candidate('Held at screening', Candidate.Status.OPEN, held=True)
+        shelved = self._candidate('Shelved for later', Candidate.Status.OPEN, held=True)
+        services.move_to_future_prospects(shelved)
         response = self.client.get(f"{reverse('candidate_repository')}?tab={HOLD_TAB}&scoped=1")
         self.assertContains(response, 'Held at round 1')
+        self.assertContains(response, 'Held at screening')
+        self.assertNotContains(response, 'Shelved for later')
+        self.assertEqual(response.context['tab_counts'].get(Candidate.Status.SCREENING_HOLD), 2)
+
+    def test_future_prospects_page_lists_only_moved_candidates(self):
+        self._candidate('Held at screening', Candidate.Status.OPEN, held=True)
+        shelved = self._candidate('Shelved for later', Candidate.Status.OPEN, held=True)
+        services.move_to_future_prospects(shelved)
+        response = self.client.get(reverse('candidate_future_prospects'))
+        self.assertContains(response, 'Shelved for later')
         self.assertNotContains(response, 'Held at screening')
+
+    def test_undo_move_to_future_prospects_restores_the_plain_hold(self):
+        c = self._candidate('Held at screening', Candidate.Status.OPEN, held=True)
+        services.move_to_future_prospects(c, remarks='Maybe later')
+        c.refresh_from_db()
+        self.assertEqual(c.hold_kind, Candidate.HoldKind.FUTURE)
+        self.client.post(reverse('candidate_revert', args=[c.pk]))
+        c.refresh_from_db()
+        self.assertEqual(c.status, Candidate.Status.SCREENING_HOLD)
+        self.assertEqual(c.hold_from_status, Candidate.Status.OPEN)
+        self.assertIsNone(c.hold_kind)
 
     def test_flow_view_filters_by_status(self):
         self._candidate('Shortlisted one', Candidate.Status.SHORTLISTED)
@@ -1615,6 +1638,10 @@ class FutureProspectsPageTests(TestCase):
             services.change_status(c, stage)
         if held:
             services.change_status(c, Candidate.Status.SCREENING_HOLD)
+            if stage == Candidate.Status.OPEN:
+                # A plain Hold at CV screening stays on the Hold tab; only a
+                # deliberate move makes a Future Prospect.
+                services.move_to_future_prospects(c)
         return c
 
     def test_lists_only_candidates_held_before_screening(self):

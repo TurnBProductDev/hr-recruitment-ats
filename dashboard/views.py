@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.views.generic import TemplateView
 
 from candidates.flows import flow_count
-from candidates.models import Candidate, CandidateStatusHistory
+from candidates.models import FUTURE_PROSPECT, Candidate, CandidateStatusHistory
 from candidates.permissions import ANY_STAFF, GroupRequiredMixin
 from candidates import reject_reasons
 from candidates.views import (
@@ -31,14 +31,13 @@ STATUS = Candidate.Status
 # Every status belongs to exactly one bucket - add any new status here or the
 # row stops balancing (see dashboard.tests.StatusBucketTests).
 #
-# A hold taken before the candidate was ever screened (INITIAL_HOLD) counts as
-# Rejected rather than Open/Unattended - those candidates are tracked instead
-# on the dedicated Future Prospects page (candidates.views.FutureProspectsListView)
-# as a pool to revisit for future openings, not as an active application. A
-# hold taken at any later stage counts as Active Pool (Shortlisted), not
-# Open/Unattended - by definition some action was already taken to get them
-# there (shortlisted, interviewed, ...) before they were held.
-INITIAL_HOLD = Q(status=STATUS.SCREENING_HOLD, hold_from_status=STATUS.OPEN)
+# A Future Prospect (INITIAL_HOLD - shelved for future openings, see
+# candidates.models.FUTURE_PROSPECT) counts as Rejected rather than
+# Open/Unattended - those candidates are tracked instead on the dedicated
+# Future Prospects page as a pool to revisit, not as an active application.
+# Every other hold, including a plain Hold at CV screening, counts as Active
+# Pool (On Hold) - HR has acted on them and they are still in play.
+INITIAL_HOLD = FUTURE_PROSPECT
 OPEN_GROUP = Q(status=STATUS.OPEN)
 SHORTLISTED_GROUP = Q(status__in=(STATUS.SHORTLISTED, STATUS.ROUND1, STATUS.INTERVIEW,
                                   STATUS.FINAL_SELECTION)) | (Q(status=STATUS.SCREENING_HOLD) & ~INITIAL_HOLD)

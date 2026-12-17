@@ -50,6 +50,7 @@ from .models import (
     HOLD_STAGES,
     CommunicationLog,
     EmailLog,
+    FUTURE_PROSPECT,
     Note,
     ScoringCriteria,
     hold_label,
@@ -734,9 +735,10 @@ class CandidateRepositoryListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
             if status is not None:
                 qs = qs.filter(status=status)
                 if self.get_tab() == HOLD_TAB:
-                    # Held before ever being screened = Future Prospects, not
-                    # the general Hold tab - see FutureProspectsListView.
-                    qs = qs.exclude(hold_from_status=STATUS.OPEN)
+                    # Future Prospects have their own page - see
+                    # FutureProspectsListView. A plain Hold at CV screening
+                    # stays here.
+                    qs = qs.exclude(FUTURE_PROSPECT)
 
         # Status filter. On the Hold tab every row is the same stored status, so
         # what distinguishes them - and what the dropdown offers - is the stage
@@ -820,7 +822,7 @@ class CandidateRepositoryListView(RemembersListUrlMixin, GroupRequiredMixin, Lis
         # candidates are excluded here too - see FutureProspectsListView - so
         # the Hold pill (and the repository's total) matches what the Hold tab
         # actually lists.
-        counted = self._filtered_queryset().exclude(status=STATUS.SCREENING_HOLD, hold_from_status=STATUS.OPEN)
+        counted = self._filtered_queryset().exclude(FUTURE_PROSPECT)
         wanted = set(self.selected_education())
         if wanted:  # the Education filter applies to the counts too
             levels = self.education_levels()
@@ -1018,9 +1020,10 @@ TYPED_ROLE_PREFIX = 'text:'  # Future Prospects' role filter value prefix for a 
 
 
 class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListView):
-    """Candidates put on Hold before they were ever screened - kept as a pool
-    to revisit for future openings rather than counted as an active
-    application. Everyone here also counts as "Rejected" for this vacancy in
+    """Candidates shelved for future openings (Move to Future Prospects, or
+    their vacancy was closed) - kept as a pool to revisit rather than counted
+    as an active application. A plain Hold at CV screening is not listed
+    here; it is on the Repository's Hold tab. Everyone here also counts as "Rejected" for this vacancy in
     the dashboard's Summary/Overview tabs - see dashboard.views.INITIAL_HOLD."""
     model = Candidate
     template_name = 'candidates/future_prospects.html'
@@ -1028,8 +1031,7 @@ class FutureProspectsListView(RemembersListUrlMixin, GroupRequiredMixin, ListVie
     allowed_groups = ANY_STAFF
 
     def base_queryset(self):
-        return Candidate.objects.select_related('job', 'suggested_role').filter(
-            status=STATUS.SCREENING_HOLD, hold_from_status=STATUS.OPEN)
+        return Candidate.objects.select_related('job', 'suggested_role').filter(FUTURE_PROSPECT)
 
     def get_queryset(self):
         last_hold = (CandidateStatusHistory.objects
@@ -2293,12 +2295,15 @@ class CandidateRevertLastActionView(GroupRequiredMixin, View):
                 calendar_sync.cancel_request_event(interview_request, 'This interview was withdrawn by HR.')
             open_interviews.update(status=Interview.Status.CANCELLED)
             open_requests.update(status=InterviewRequest.Status.CANCELLED)
+        # Mark the row undone first, so the hold read back from history is
+        # the one before it (undoing a Move to Future Prospects puts the
+        # candidate back on their earlier hold, not still in Future Prospects).
+        last.is_undone = True
+        last.save(update_fields=['is_undone'])
         candidate.status = prev_status
         candidate.hold_from_status = services.hold_source_from_history(candidate)
         candidate.hold_kind = services.hold_kind_from_history(candidate)
         candidate.save(update_fields=['status', 'hold_from_status', 'hold_kind', 'is_blacklisted', 'updated_at'])
-        last.is_undone = True
-        last.save(update_fields=['is_undone'])
         messages.success(request, f'Last action undone — {candidate.full_name} is back to "{candidate.status_label}".')
 
     def _undo_interview_created(self, request, candidate, interview):

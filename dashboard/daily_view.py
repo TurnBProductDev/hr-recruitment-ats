@@ -112,17 +112,31 @@ def _reject_qs(date_range, job_id, not_yet, reached=None):
 
 
 def _rejected_or_held_at_screening_qs(date_range, job_id):
-    """CV-Screening dropouts on that day: rejected outright, or held before
-    ever being screened. A screening-stage hold is tracked separately on the
-    Future Prospects page, but counts here the same as a rejection - same
-    treatment as the Overview funnel and Summary tab (see
-    candidates.flows.screened_out / dashboard.views.INITIAL_HOLD)."""
+    """CV-Screening dropouts on that day: rejected outright, or held at CV
+    screening and since shelved as a Future Prospect - same treatment as the
+    Overview funnel and Summary tab (see candidates.flows.screened_out /
+    dashboard.views.INITIAL_HOLD). A plain Hold at CV screening is still in
+    play, so it is not a dropout."""
     qs = CandidateStatusHistory.objects.filter(
-        Q(new_status__in=TERMINAL) | Q(new_status=S.SCREENING_HOLD, old_status=S.OPEN),
+        Q(new_status__in=TERMINAL)
+        | Q(new_status=S.SCREENING_HOLD, old_status=S.OPEN,
+            candidate__status=S.SCREENING_HOLD, candidate__hold_kind=Candidate.HoldKind.FUTURE),
         changed_at__date__range=date_range)
     if job_id:
         qs = qs.filter(candidate__job_id=job_id)
     qs = qs.annotate(advanced=_reached_by(S.SHORTLISTED)).filter(advanced=False)
+    return qs.select_related('candidate', 'candidate__job')
+
+
+def _held_at_screening_qs(date_range, job_id):
+    """Plain Holds taken at CV screening on that day - a screening decision,
+    but the candidate is still in play, so not a dropout. One since shelved
+    as a Future Prospect counts under _rejected_or_held_at_screening_qs."""
+    qs = (CandidateStatusHistory.objects
+          .filter(new_status=S.SCREENING_HOLD, old_status=S.OPEN, changed_at__date__range=date_range)
+          .exclude(candidate__status=S.SCREENING_HOLD, candidate__hold_kind=Candidate.HoldKind.FUTURE))
+    if job_id:
+        qs = qs.filter(candidate__job_id=job_id)
     return qs.select_related('candidate', 'candidate__job')
 
 
@@ -165,6 +179,7 @@ def _sources_for(column, date_range, job_id):
         return [
             (_history_qs(S.SHORTLISTED, date_range, job_id), 'changed_at', 'Screened & Qualified', 'candidate'),
             (_rejected_or_held_at_screening_qs(date_range, job_id), 'changed_at', 'Rejected at Screening', 'candidate'),
+            (_held_at_screening_qs(date_range, job_id), 'changed_at', 'Held at Screening', 'candidate'),
         ]
 
     if column == 'calls':

@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from . import match_scoring, profile_extraction, score_cutoff
 from .match_scoring import ScoreError
-from .models import Candidate
+from .models import FUTURE_PROSPECT, Candidate
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ PENDING_STATES = (MS.PENDING, MS.ERROR)
 # still live (Active Pool), or freshly Open. Defined once here so the web
 # action and the CLI command read from the same definition instead of two
 # copies that could drift out of sync.
-_INITIAL_HOLD = Q(status=STATUS.SCREENING_HOLD, hold_from_status=STATUS.OPEN)
+_INITIAL_HOLD = FUTURE_PROSPECT
 ACTIVE_POOL = Q(status__in=(STATUS.SHORTLISTED, STATUS.ROUND1, STATUS.INTERVIEW,
                             STATUS.FINAL_SELECTION)) | (Q(status=STATUS.SCREENING_HOLD) & ~_INITIAL_HOLD)
 OPEN_APPLICATIONS = Q(status=STATUS.OPEN)

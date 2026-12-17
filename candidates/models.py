@@ -97,6 +97,10 @@ class Candidate(models.Model):
         # services.hold_kind_for and hold_label().
         INTERVIEW = 'INTERVIEW', 'Interview Hold'
         RESULT = 'RESULT', 'Interview Result Hold'
+        # Shelved for future openings (Move to Future Prospects, or closing
+        # the vacancy) - see FUTURE_PROSPECT below. A plain Hold at CV
+        # screening is not one: it stays on the Repository's Hold tab.
+        FUTURE = 'FUTURE', 'Future Prospect'
 
     candidate_code = models.CharField(max_length=20, unique=True, blank=True)
     job = models.ForeignKey(Job, on_delete=models.SET_NULL, null=True, blank=True, related_name='candidates')
@@ -297,6 +301,13 @@ class Candidate(models.Model):
         return stripped or text
 
 
+# A Future Prospect: on hold and shelved for future openings - moved there
+# with the Move to Future Prospects button or when its vacancy was closed
+# (services.move_to_future_prospects). Listed on the Future Prospects page
+# and counted as Rejected on the dashboard. Any other hold, including a plain
+# Hold at CV screening, is an active hold on the Repository's Hold tab.
+FUTURE_PROSPECT = models.Q(status=Candidate.Status.SCREENING_HOLD, hold_kind=Candidate.HoldKind.FUTURE)
+
 # A hold taken at the Open stage is what this app has always called a
 # "Screening Hold"; every other stage simply names itself.
 HOLD_STAGE_NAMES = {Candidate.Status.OPEN: 'Screening'}
@@ -327,6 +338,8 @@ def hold_label(from_status, kind=None):
     "Round 1 Interview Hold" (before) vs "Round 1 Interview Result Hold"
     (after). Plain "Hold" when the stage was never recorded."""
     plain = Candidate.Status.SCREENING_HOLD.label
+    if kind == Candidate.HoldKind.FUTURE:
+        return Candidate.HoldKind.FUTURE.label
     if not from_status or from_status == Candidate.Status.SCREENING_HOLD:
         return plain
     stage = (HOLD_STAGE_NAMES.get(from_status)
