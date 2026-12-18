@@ -137,9 +137,12 @@ def process_item(item, batch=None):
         )
         # Keep a copy of the file on the candidate itself, as before -
         # resume_url points at the SharePoint copy when filing succeeded.
-        candidate.resume_blob_url.save(item.filename, ContentFile(content), save=True)
-        # 6-month same-vacancy repeat rule - only after the full save above,
-        # which would otherwise write the old status back over an auto-reject.
+        # Save that one column only: a page view elsewhere may already have run
+        # the repeat rule on this candidate while the file was uploading, and
+        # a full save would write Open back over its auto-reject.
+        candidate.resume_blob_url.save(item.filename, ContentFile(content), save=False)
+        candidate.save(update_fields=['resume_blob_url', 'updated_at'])
+        # 6-month same-vacancy repeat rule.
         duplicate_rule.run_pending()
         candidate.refresh_from_db()
 

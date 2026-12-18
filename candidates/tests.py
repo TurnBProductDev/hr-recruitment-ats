@@ -549,6 +549,31 @@ class BulkProcessingTests(TestCase):
         self.assertTrue(self.item.candidate.is_duplicate)
         self.assertEqual(EmailRegistry.objects.get(email='asha.menon@example.com').application_count, 2)
 
+    def test_auto_reject_during_the_file_upload_is_not_overwritten(self):
+        # Any signed-in page view runs the repeat rule too, so it can reject
+        # the new candidate while its CV file is still uploading. Saving the
+        # file must not write the old Open status back over that.
+        from django.db.models.fields.files import FieldFile
+        from candidates import duplicate_rule
+        duplicate_rule.run_pending()  # start the rule's high-water mark
+        earlier = Candidate.objects.create(full_name='Asha', email='asha.menon@example.com', job=self.job)
+        services.change_status(earlier, Candidate.Status.REJECTED)
+        real_save = FieldFile.save
+
+        def save_while_another_page_runs_the_rule(field_file, *args, **kwargs):
+            duplicate_rule.run_pending()
+            return real_save(field_file, *args, **kwargs)
+
+        with mock.patch('candidates.bulk.cv_extraction.extract_profile', return_value=PROFILE), \
+             mock.patch.object(FieldFile, 'save', save_while_another_page_runs_the_rule), \
+             self._mock_sharepoint():
+            bulk.process_item(self.item)
+
+        self.item.refresh_from_db()
+        candidate = self.item.candidate
+        self.assertEqual(candidate.status, Candidate.Status.REJECTED)
+        self.assertTrue(candidate.resume_blob_url)
+
     def test_an_already_claimed_item_is_not_parsed_twice(self):
         BulkUploadItem.objects.filter(pk=self.item.pk).update(status=BulkUploadItem.Status.PARSING)
         with mock.patch('candidates.bulk.cv_extraction.extract_profile', return_value=PROFILE) as extract:
