@@ -196,6 +196,19 @@ class InterviewColumnsTests(_Base):
         self.assertContains(response, 'Interview Score: <strong>10</strong><span class="text-muted"> / 10</span>')
         self.assertContains(response, '<span class="text-muted">Feedback:</span> Okay')
 
+    def test_round_card_shows_interviewer_remarks_before_hr_decides(self):
+        # Interviewer submitted (completed, result still pending HR's call):
+        # the remarks must be readable on the card, not only in the popup.
+        services.change_status(self.candidate, S.ROUND1)
+        interview = self._interview(self.candidate, status=Interview.Status.COMPLETED, score='7.5')
+        interview.feedback = 'Recommended: Pass. Good grasp of Excel, weak on SQL.'
+        interview.save()
+        response = self.client.get(reverse('candidate_timeline', args=[self.candidate.pk]))
+        self.assertContains(response, '<span class="text-muted">Interviewer Remarks:</span> '
+                                      'Recommended: Pass. Good grasp of Excel, weak on SQL.')
+        self.assertContains(response, 'Interviewer: <strong>Asha Menon</strong>')
+        self.assertContains(response, 'Interview Score: <strong>7.5</strong>')
+
     def test_round_card_does_not_repeat_feedback_already_in_the_remark(self):
         services.change_status(self.candidate, S.ROUND1)
         interview = self._interview(self.candidate)

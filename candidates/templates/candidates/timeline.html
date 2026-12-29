@@ -824,9 +824,18 @@ html { scroll-behavior: smooth; }
               so HR/Recruiter sees it right where they make the actual call.
             {% endcomment %}
             <textarea name="reason" class="js-stage-reason" hidden>{{ stage.done_interview.feedback|default:"" }}</textarea>
-            {% if stage.done_interview.feedback %}
-            <div class="pd-meta text-muted mb-2"><i class="bi bi-chat-left-quote"></i> The interviewer's feedback is filled into the remarks when you pick an action.</div>
+            {% with iv=stage.done_interview %}
+            {% if iv %}
+            <div class="pd-meta text-muted">
+              Interviewer: <strong>{% if iv.interviewer %}{{ iv.interviewer.get_full_name|default:iv.interviewer.username }}{% else %}-{% endif %}</strong>{% if iv.co_interviewer %} + {{ iv.co_interviewer.get_full_name|default:iv.co_interviewer.username }}{% endif %}
+              &middot; Interview Score: <strong>{% if iv.score is not None %}{{ iv.score|floatformat:"-1" }}</strong><span class="text-muted"> / 10</span>{% else %}-</strong>{% endif %}
+            </div>
+            {% if iv.feedback %}
+            <div class="pd-body mt-1"><span class="text-muted">Interviewer Remarks:</span> {{ iv.feedback }}</div>
+            <div class="pd-meta text-muted mb-2"><i class="bi bi-chat-left-quote"></i> These remarks are filled in for you when you pick an action.</div>
+            {% else %}<div class="mb-2"></div>{% endif %}
             {% endif %}
+            {% endwith %}
             <div class="stage-action-row">
               {% for action in stage.actions %}
               {% if action.tone == 'reject' and stage.key != 'open' %}
